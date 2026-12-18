@@ -1,0 +1,708 @@
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import { difficultyColor, difficultyLabelRu, formatRelativeTimeRu, speedToColor } from '../engine/geo';
+import type {
+  MapLayerMode,
+  PisteFeature,
+  PisteFilterMode,
+  PisteStatus,
+  RallyPoint,
+  ResortLandmark,
+  RiderTelemetry,
+  TrackPoint
+} from '../types';
+
+interface SkiMapProps {
+  center: [number, number];
+  zoom: number;
+  layerMode: MapLayerMode;
+  pisteFilter: PisteFilterMode;
+  activeResortFilter: string; // 'all' or resort id
+  userPos: { lat: number; lng: number; heading: number; accuracy: number | null } | null;
+  followUser: boolean;
+  onUserDragMap: () => void;
+  trackPoints: TrackPoint[];
+  pistes: PisteFeature[];
+  lifts: PisteFeature[];
+  landmarks: ResortLandmark[];
+  highlightedPisteId: string | null;
+  friends: RiderTelemetry[];
+  rallyPoints: RallyPoint[];
+  selectedFriendId: string | null;
+  onSelectFriend: (id: string | null) => void;
+  dropRallyMode: boolean;
+  onMapTapForRally: (lat: number, lng: number) => void;
+  flyToRequest: { lat: number; lng: number; zoom?: number; seq: number } | null;
+  fitBoundsRequest: { points: [number, number][]; seq: number } | null;
+  zoomRequest: { delta: number; seq: number } | null;
+}
+
+function escapeHtml(s: string): string {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function statusBadgeHtml(status: PisteStatus, schedule?: string): string {
+  if (status === 'open') {
+    return `<span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:rgba(34,197,94,0.2);color:#4ade80;font-weight:800;font-size:11px">● Открыта сейчас</span>${
+      schedule ? `<div style="margin-top:3px;font-size:11px;opacity:0.85">${escapeHtml(schedule)}</div>` : ''
+    }`;
+  }
+  if (status === 'planned') {
+    return `<span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:rgba(245,158,11,0.22);color:#fbbf24;font-weight:800;font-size:11px">● Планируется сегодня</span>${
+      schedule ? `<div style="margin-top:3px;font-size:11px;opacity:0.85">${escapeHtml(schedule)}</div>` : ''
+    }`;
+  }
+  if (status === 'closed') {
+    return `<span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:rgba(244,63,94,0.22);color:#fb7185;font-weight:800;font-size:11px">● Закрыта</span>${
+      schedule ? `<div style="margin-top:3px;font-size:11px;opacity:0.85">${escapeHtml(schedule)}</div>` : ''
+    }`;
+  }
+  return `<span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:rgba(148,163,184,0.2);color:#cbd5e1;font-weight:700;font-size:11px">Статус по курорту</span>`;
+}
+
+function resortNameRu(id: string): string {
+  switch (id) {
+    case 'krasnaya-polyana':
+      return 'Курорт Красная Поляна';
+    case 'roza-khutor':
+      return 'Роза Хутор';
+    case 'gazprom-laura':
+      return 'Газпром Лаура';
+    case 'gazprom-alpika':
+      return 'Газпром Альпика';
+    default:
+      return 'Склон';
+  }
+}
+
+function liftTypeRu(t?: string): string {
+  switch (t) {
+    case 'gondola':
+      return 'Гондольная канатка';
+    case 'chair_lift':
+      return 'Кресельный подъёмник';
+    case 'cable_car':
+      return 'Маятниковая канатка';
+    case 'drag_lift':
+    case 't-bar':
+    case 'platter':
+    case 'rope_tow':
+      return 'Бугельный подъёмник';
+    case 'magic_carpet':
+      return 'Траволатор';
+    case 'mixed_lift':
+      return 'Комбинированный подъёмник';
+    default:
+      return 'Канатная дорога';
+  }
+}
+
+export const SkiMap: React.FC<SkiMapProps> = ({
+  center,
+  zoom,
+  layerMode,
+  pisteFilter,
+  activeResortFilter,
+  userPos,
+  followUser,
+  onUserDragMap,
+  trackPoints,
+  pistes,
+  lifts,
+  landmarks,
+  highlightedPisteId,
+  friends,
+  rallyPoints,
+  selectedFriendId,
+  onSelectFriend,
+  dropRallyMode,
+  onMapTapForRally,
+  flyToRequest,
+  fitBoundsRequest,
+  zoomRequest
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const baseLayersRef = useRef<L.TileLayer[]>([]);
+  const pistesLayerRef = useRef<L.LayerGroup | null>(null);
+  const liftsLayerRef = useRef<L.LayerGroup | null>(null);
+  const labelsLayerRef = useRef<L.LayerGroup | null>(null);
+  const landmarksLayerRef = useRef<L.LayerGroup | null>(null);
+  const trackLayerRef = useRef<L.LayerGroup | null>(null);
+  const friendsLayerRef = useRef<L.LayerGroup | null>(null);
+  const rallyLayerRef = useRef<L.LayerGroup | null>(null);
+  const compassLayerRef = useRef<L.LayerGroup | null>(null);
+  const userMarkerRef = useRef<L.Marker | null>(null);
+  const accuracyCircleRef = useRef<L.Circle | null>(null);
+
+  const [currentZoom, setCurrentZoom] = useState<number>(zoom);
+
+  const dropRallyRef = useRef(dropRallyMode);
+  dropRallyRef.current = dropRallyMode;
+  const onRallyTapRef = useRef(onMapTapForRally);
+  onRallyTapRef.current = onMapTapForRally;
+  const onDragRef = useRef(onUserDragMap);
+  onDragRef.current = onUserDragMap;
+
+  // Initialize Leaflet map once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = L.map(containerRef.current, {
+      center,
+      zoom,
+      minZoom: 10,
+      maxZoom: 18,
+      zoomControl: false,
+      attributionControl: true,
+      preferCanvas: true,
+      touchZoom: true,
+      scrollWheelZoom: true,
+      doubleClickZoom: true,
+      zoomSnap: 0.5,
+      zoomDelta: 1,
+      wheelDebounceTime: 40,
+      wheelPxPerZoomLevel: 85,
+      bounceAtZoomLimits: false
+    });
+
+    pistesLayerRef.current = L.layerGroup().addTo(map);
+    liftsLayerRef.current = L.layerGroup().addTo(map);
+    labelsLayerRef.current = L.layerGroup().addTo(map);
+    landmarksLayerRef.current = L.layerGroup().addTo(map);
+    trackLayerRef.current = L.layerGroup().addTo(map);
+    compassLayerRef.current = L.layerGroup().addTo(map);
+    rallyLayerRef.current = L.layerGroup().addTo(map);
+    friendsLayerRef.current = L.layerGroup().addTo(map);
+
+    map.on('dragstart', () => onDragRef.current());
+    map.on('zoomend', () => setCurrentZoom(map.getZoom()));
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      if (dropRallyRef.current) {
+        onRallyTapRef.current(e.latlng.lat, e.latlng.lng);
+      }
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Switch Base Cartography (Winter Alpine Relief / Satellite / Topo)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    for (const layer of baseLayersRef.current) {
+      map.removeLayer(layer);
+    }
+    baseLayersRef.current = [];
+
+    if (layerMode === 'satellite') {
+      const sat = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 18, attribution: 'Esri Satellite · OSM' }
+      ).addTo(map);
+      baseLayersRef.current.push(sat);
+    } else if (layerMode === 'topo') {
+      const topo = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 18, attribution: 'Esri Topo · OSM' }
+      ).addTo(map);
+      baseLayersRef.current.push(topo);
+    } else {
+      // Pure watermark-free sculpted 3D snowy mountain hillshade (zero API-key watermarks!)
+      const hillshade = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 18, opacity: 1, className: 'sf-winter-snow-tiles', attribution: 'Esri Relief · OSM' }
+      ).addTo(map);
+      baseLayersRef.current.push(hillshade);
+    }
+  }, [layerMode]);
+
+  // Render High-Precision Vector Ski Pistes (decoupled from zoom so pinch/wheel zoom runs at silky 60fps!)
+  useEffect(() => {
+    const pGroup = pistesLayerRef.current;
+    if (!pGroup) return;
+    pGroup.clearLayers();
+
+    const filtered = pistes.filter((f) => {
+      if (activeResortFilter !== 'all' && f.resort !== activeResortFilter) return false;
+      if (pisteFilter === 'open' && f.status === 'closed') return false;
+      return true;
+    });
+
+    const orderRank: Record<PisteStatus, number> = { closed: 0, unknown: 1, planned: 2, open: 3 };
+    const sorted = [...filtered].sort((a, b) => (orderRank[a.status] || 0) - (orderRank[b.status] || 0));
+
+    for (const f of sorted) {
+      const isHighlighted = f.id === highlightedPisteId;
+      const isClosed = f.status === 'closed';
+      const isOpen = f.status === 'open';
+      const isPlanned = f.status === 'planned';
+      const color = difficultyColor(f.difficulty);
+
+      const popupHtml = `<div style="font-size:13px;line-height:1.45;min-width:190px">
+        <div style="font-size:11px;opacity:0.75;margin-bottom:2px">${escapeHtml(resortNameRu(f.resort))}</div>
+        <div style="font-weight:800;font-size:15px;display:flex;align-items:center;gap:6px;margin-bottom:5px">
+          <span style="width:10px;height:10px;border-radius:50%;background:${color};border:1.5px solid #fff;display:inline-block"></span>
+          ${escapeHtml(f.name)}
+        </div>
+        <div style="margin-bottom:6px">${statusBadgeHtml(f.status, f.schedule)}</div>
+        <div style="font-size:12px;opacity:0.9">
+          Сложность: <b>${difficultyLabelRu(f.difficulty)}</b>${
+            f.officialLengthM || f.lengthM
+              ? ` · <b>${Math.round(f.officialLengthM || f.lengthM || 0)} м</b>`
+              : ''
+          }${f.officialDropM ? ` · ▼ <b>${f.officialDropM} м</b>` : ''}${f.lit ? ' · 🌙 Вечернее' : ''}
+        </div>
+        ${f.source ? `<div style="margin-top:4px;font-size:10px;opacity:0.6">Источник: ${escapeHtml(f.source)}</div>` : ''}
+      </div>`;
+
+      if (isHighlighted) {
+        L.polyline(f.coords, {
+          color: '#38bdf8',
+          weight: 13,
+          opacity: 0.45,
+          lineCap: 'round',
+          lineJoin: 'round',
+          interactive: false
+        }).addTo(pGroup);
+      }
+
+      if (isClosed) {
+        const line = L.polyline(f.coords, {
+          color: layerMode === 'satellite' ? '#cbd5e1' : '#64748b',
+          weight: isHighlighted ? 4.5 : 2.2,
+          opacity: isHighlighted ? 0.9 : 0.44,
+          dashArray: '5 6',
+          lineCap: 'round'
+        });
+        line.bindPopup(popupHtml);
+        line.addTo(pGroup);
+      } else {
+        L.polyline(f.coords, {
+          color: '#ffffff',
+          weight: isHighlighted ? 10 : isOpen ? 7.5 : 6,
+          opacity: isOpen ? 0.95 : 0.82,
+          lineCap: 'round',
+          lineJoin: 'round',
+          interactive: false
+        }).addTo(pGroup);
+
+        const core = L.polyline(f.coords, {
+          color,
+          weight: isHighlighted ? 6 : isOpen ? 4.4 : 3.4,
+          opacity: isOpen ? 1 : isPlanned ? 0.88 : 0.84,
+          dashArray: f.difficulty === 'freeride' ? '8 6' : undefined,
+          lineCap: 'round',
+          lineJoin: 'round'
+        });
+        core.bindPopup(popupHtml);
+        core.addTo(pGroup);
+      }
+    }
+  }, [pistes, pisteFilter, activeResortFilter, highlightedPisteId, layerMode]);
+
+  // Separate lightweight trail name labels layer (shows cleanly when zoomed in >= 15)
+  useEffect(() => {
+    const lblGroup = labelsLayerRef.current;
+    if (!lblGroup) return;
+    lblGroup.clearLayers();
+    if (currentZoom < 15) return;
+
+    const placedLabelCoords: [number, number][] = [];
+    const seenLabelNames = new Set<string>();
+
+    for (const f of pistes) {
+      if (activeResortFilter !== 'all' && f.resort !== activeResortFilter) continue;
+      if (f.status === 'closed' && f.id !== highlightedPisteId) continue;
+      if (pisteFilter === 'open' && f.status === 'closed') continue;
+
+      const generic = ['Спуск', 'Трасса', 'Сноупарк'].includes(f.name);
+      if (generic || (f.lengthM || 0) < 220) continue;
+
+      const nameKey = `${f.resort}:${f.name}`;
+      if (seenLabelNames.has(nameKey)) continue;
+
+      const mid = f.coords[Math.floor(f.coords.length / 2)];
+      const tooClose = placedLabelCoords.some(
+        ([la, ln]) => Math.abs(la - mid[0]) < 0.0024 && Math.abs(ln - mid[1]) < 0.0038
+      );
+      if (tooClose && f.id !== highlightedPisteId) continue;
+
+      seenLabelNames.add(nameKey);
+      placedLabelCoords.push(mid);
+      const color = difficultyColor(f.difficulty);
+      const statusDot =
+        f.status === 'open'
+          ? '<span style="color:#4ade80">●</span>'
+          : f.status === 'planned'
+            ? '<span style="color:#fbbf24">●</span>'
+            : '';
+      const shieldIcon = L.divIcon({
+        className: '',
+        iconSize: [0, 0],
+        html: `<div class="sf-piste-label" style="border-color:${color}">
+          <span class="sf-piste-dot" style="background:${color}"></span>
+          <span>${escapeHtml(f.name)}</span>
+          ${statusDot}
+        </div>`
+      });
+      L.marker(mid, { icon: shieldIcon, interactive: false, zIndexOffset: 200 }).addTo(lblGroup);
+    }
+  }, [pistes, pisteFilter, activeResortFilter, highlightedPisteId, currentZoom]);
+
+  // Render Aerial Lifts (Gondolas, Chairlifts, Drag Lifts)
+  useEffect(() => {
+    const group = liftsLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    const filtered = lifts.filter((l) => {
+      if (activeResortFilter !== 'all' && l.resort !== activeResortFilter) return false;
+      if (pisteFilter === 'open' && l.status === 'closed') return false;
+      return true;
+    });
+
+    for (const l of filtered) {
+      const isClosed = l.status === 'closed';
+      const isOpen = l.status === 'open';
+      const isPlanned = l.status === 'planned';
+      const isHighlighted = l.id === highlightedPisteId;
+      const strokeColor = isOpen
+        ? '#10b981'
+        : isPlanned
+          ? '#f59e0b'
+          : isClosed
+            ? '#64748b'
+            : '#1e293b';
+
+      const popupHtml = `<div style="font-size:13px;line-height:1.45;min-width:185px">
+        <div style="font-size:11px;opacity:0.75">${escapeHtml(resortNameRu(l.resort))}</div>
+        <div style="font-weight:800;font-size:15px;margin:2px 0 5px">🚡 ${escapeHtml(l.name)}</div>
+        <div style="margin-bottom:5px">${statusBadgeHtml(l.status, l.schedule)}</div>
+        <div style="font-size:12px;opacity:0.9">${liftTypeRu(l.liftType)}${
+          l.lengthM ? ` · <b>${l.lengthM} м</b>` : ''
+        }</div>
+      </div>`;
+
+      // White under-stroke for cable clarity on satellite
+      if (!isClosed) {
+        L.polyline(l.coords, {
+          color: '#ffffff',
+          weight: isHighlighted ? 7 : 4.2,
+          opacity: 0.78,
+          interactive: false
+        }).addTo(group);
+      }
+
+      const cable = L.polyline(l.coords, {
+        color: strokeColor,
+        weight: isHighlighted ? 4.2 : isClosed ? 1.8 : 2.6,
+        opacity: isClosed ? 0.45 : 0.95,
+        dashArray: isClosed ? '4 6' : '9 5'
+      });
+      cable.bindPopup(popupHtml);
+      cable.addTo(group);
+
+      // Start & top terminal circles
+      if (!isClosed && l.coords.length >= 2) {
+        for (const pt of [l.coords[0], l.coords[l.coords.length - 1]]) {
+          L.circleMarker(pt, {
+            radius: 3.5,
+            color: '#ffffff',
+            weight: 1.5,
+            fillColor: strokeColor,
+            fillOpacity: 1,
+            interactive: false
+          }).addTo(group);
+        }
+      }
+    }
+  }, [lifts, pisteFilter, activeResortFilter, highlightedPisteId]);
+
+  // Render Key Alpine Stations & Peaks (Elevation Pills)
+  useEffect(() => {
+    const group = landmarksLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    const visible = landmarks.filter(
+      (lm) => activeResortFilter === 'all' || lm.resort === activeResortFilter
+    );
+
+    for (const lm of visible) {
+      const icon = L.divIcon({
+        className: '',
+        iconSize: [0, 0],
+        html: `<div class="sf-landmark ${lm.kind === 'peak' ? 'peak' : 'station'}">
+          <span>${lm.kind === 'peak' ? '⛰' : '🚡'}</span>
+          <span>${escapeHtml(lm.name)}</span>
+          <span class="sf-landmark-ele">${lm.ele} м</span>
+        </div>`
+      });
+      L.marker([lm.lat, lm.lng], { icon, interactive: false, zIndexOffset: 320 }).addTo(group);
+    }
+  }, [landmarks, activeResortFilter]);
+
+  // Render User Speed-Colored GPS Track
+  useEffect(() => {
+    const group = trackLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+    if (trackPoints.length < 2) return;
+
+    let segCoords: [number, number][] = [[trackPoints[0].lat, trackPoints[0].lng]];
+    let segColor = speedToColor(trackPoints[0].speedKmh, trackPoints[0].state);
+    let segLift = trackPoints[0].state === 'lift';
+
+    const flush = () => {
+      if (segCoords.length < 2) return;
+      if (!segLift) {
+        L.polyline(segCoords, {
+          color: '#071321',
+          weight: 9,
+          opacity: 0.55,
+          lineCap: 'round',
+          lineJoin: 'round',
+          interactive: false
+        }).addTo(group);
+      }
+      L.polyline(segCoords, {
+        color: segColor,
+        weight: segLift ? 3.5 : 5.5,
+        opacity: segLift ? 0.72 : 1,
+        dashArray: segLift ? '6 6' : undefined,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false
+      }).addTo(group);
+    };
+
+    for (let i = 1; i < trackPoints.length; i++) {
+      const pt = trackPoints[i];
+      const c = speedToColor(pt.speedKmh, pt.state);
+      const isLift = pt.state === 'lift';
+      if (c === segColor && isLift === segLift) {
+        segCoords.push([pt.lat, pt.lng]);
+      } else {
+        segCoords.push([pt.lat, pt.lng]);
+        flush();
+        segCoords = [[pt.lat, pt.lng]];
+        segColor = c;
+        segLift = isLift;
+      }
+    }
+    flush();
+  }, [trackPoints]);
+
+  // Render Live User GPS Marker
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!userPos) {
+      if (userMarkerRef.current) {
+        map.removeLayer(userMarkerRef.current);
+        userMarkerRef.current = null;
+      }
+      if (accuracyCircleRef.current) {
+        map.removeLayer(accuracyCircleRef.current);
+        accuracyCircleRef.current = null;
+      }
+      return;
+    }
+
+    const latlng: [number, number] = [userPos.lat, userPos.lng];
+    const icon = L.divIcon({
+      className: '',
+      iconSize: [44, 44],
+      iconAnchor: [22, 22],
+      html: `<div class="sf-user-marker" style="transform: rotate(${userPos.heading || 0}deg)">
+        <div class="sf-user-pulse"></div>
+        <div class="sf-user-arrow"></div>
+        <div class="sf-user-dot"></div>
+      </div>`
+    });
+
+    if (!userMarkerRef.current) {
+      userMarkerRef.current = L.marker(latlng, { icon, zIndexOffset: 950 }).addTo(map);
+    } else {
+      userMarkerRef.current.setLatLng(latlng);
+      userMarkerRef.current.setIcon(icon);
+    }
+
+    if (userPos.accuracy && userPos.accuracy < 150) {
+      if (!accuracyCircleRef.current) {
+        accuracyCircleRef.current = L.circle(latlng, {
+          radius: userPos.accuracy,
+          color: '#0284c7',
+          fillColor: '#38bdf8',
+          fillOpacity: 0.16,
+          weight: 1.2,
+          interactive: false
+        }).addTo(map);
+      } else {
+        accuracyCircleRef.current.setLatLng(latlng);
+        accuracyCircleRef.current.setRadius(userPos.accuracy);
+      }
+    }
+
+    if (followUser) {
+      map.panTo(latlng, { animate: true, duration: 0.5 });
+    }
+  }, [userPos, followUser]);
+
+  // Render Live Friends Markers
+  useEffect(() => {
+    const group = friendsLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    for (const f of friends) {
+      if (f.lat === null || f.lng === null) continue;
+      const isSelected = f.id === selectedFriendId;
+      const stale = !f.online || Date.now() - f.updatedAt > 90000;
+      const gearEmoji = f.gear === 'ski' ? '🎿' : '🏂';
+      const speedBadge = f.speedKmh >= 3 ? ` · ${Math.round(f.speedKmh)}` : '';
+
+      const icon = L.divIcon({
+        className: '',
+        iconSize: [0, 0],
+        html: `<div class="sf-friend-pin">
+          <div class="sf-friend-bubble ${stale ? 'stale' : ''} ${f.sos ? 'sos' : ''}" style="background:${escapeHtml(
+            f.color
+          )};${isSelected ? 'transform:scale(1.12);box-shadow:0 0 0 3px #38bdf8,0 6px 20px rgba(0,0,0,0.6);' : ''}">
+            <span>${f.sos ? '🆘' : gearEmoji}</span>
+            <span>${escapeHtml(f.name)}${speedBadge}</span>
+          </div>
+          <div class="sf-friend-stem"></div>
+        </div>`
+      });
+
+      const marker = L.marker([f.lat, f.lng], {
+        icon,
+        zIndexOffset: f.sos ? 1000 : isSelected ? 880 : 720
+      });
+
+      marker.on('click', () => onSelectFriend(f.id));
+      marker.bindPopup(
+        `<div style="font-size:13px;line-height:1.45;min-width:175px">
+          <div style="font-weight:800;font-size:14px">${gearEmoji} ${escapeHtml(f.name)} ${
+            f.sos ? '<span style="color:#fb7185">• SOS!</span>' : ''
+          }</div>
+          <div style="margin-top:4px">Скорость: <b>${Math.round(f.speedKmh)} км/ч</b>${
+            f.altitude !== null ? ` · Высота: <b>${Math.round(f.altitude)} м</b>` : ''
+          }</div>
+          ${f.currentPiste ? `<div>Трасса: <b>${escapeHtml(f.currentPiste)}</b></div>` : ''}
+          ${f.statusNote ? `<div style="margin-top:4px;color:#7dd3fc">«${escapeHtml(f.statusNote)}»</div>` : ''}
+          <div style="margin-top:4px;font-size:11px;opacity:0.75">GPS: ${formatRelativeTimeRu(
+            f.updatedAt
+          )}${stale ? ' (последняя точка)' : ''}</div>
+        </div>`
+      );
+      marker.addTo(group);
+    }
+  }, [friends, selectedFriendId, onSelectFriend]);
+
+  // Render Rally Points
+  useEffect(() => {
+    const group = rallyLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    for (const rp of rallyPoints) {
+      const icon = L.divIcon({
+        className: '',
+        iconSize: [0, 0],
+        html: `<div class="sf-rally-pin">
+          <div class="sf-rally-badge">📍 ${escapeHtml(rp.title)}${rp.etaText ? ` · ${escapeHtml(rp.etaText)}` : ''}</div>
+          <div class="sf-friend-stem"></div>
+        </div>`
+      });
+
+      L.marker([rp.lat, rp.lng], { icon, zIndexOffset: 790 })
+        .bindPopup(
+          `<div style="font-size:13px;line-height:1.45">
+            <div style="font-weight:800;color:#fb923c">📍 ${escapeHtml(rp.title)}</div>
+            ${rp.note ? `<div style="margin-top:4px">${escapeHtml(rp.note)}</div>` : ''}
+            <div style="margin-top:5px;font-size:11px;opacity:0.75">Поставил: ${escapeHtml(rp.authorName)}${
+              rp.etaText ? ` · Время: ${escapeHtml(rp.etaText)}` : ''
+            }</div>
+          </div>`
+        )
+        .addTo(group);
+    }
+  }, [rallyPoints]);
+
+  // Render Live Compass Line to Selected Friend
+  useEffect(() => {
+    const group = compassLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    if (!userPos || !selectedFriendId) return;
+    const friend = friends.find((f) => f.id === selectedFriendId);
+    if (!friend || friend.lat === null || friend.lng === null) return;
+
+    L.polyline(
+      [
+        [userPos.lat, userPos.lng],
+        [friend.lat, friend.lng]
+      ],
+      {
+        color: friend.sos ? '#f43f5e' : '#0284c7',
+        weight: 3.5,
+        dashArray: '8 8',
+        opacity: 0.92,
+        interactive: false
+      }
+    ).addTo(group);
+  }, [userPos, friends, selectedFriendId]);
+
+  // Handle explicit flyTo requests
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !flyToRequest) return;
+    map.flyTo([flyToRequest.lat, flyToRequest.lng], flyToRequest.zoom ?? map.getZoom(), {
+      duration: 0.7
+    });
+  }, [flyToRequest]);
+
+  // Handle glove-friendly + / - zoom buttons cleanly
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !zoomRequest) return;
+    const target = Math.max(10, Math.min(18, map.getZoom() + zoomRequest.delta));
+    map.setZoom(target, { animate: true });
+  }, [zoomRequest]);
+
+  // Handle Fit-All-Group bounds
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !fitBoundsRequest || fitBoundsRequest.points.length === 0) return;
+    if (fitBoundsRequest.points.length === 1) {
+      map.flyTo(fitBoundsRequest.points[0], 15, { duration: 0.7 });
+      return;
+    }
+    const bounds = L.latLngBounds(fitBoundsRequest.points);
+    map.fitBounds(bounds, { padding: [70, 120], maxZoom: 16, animate: true });
+  }, [fitBoundsRequest]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="map-canvas"
+      style={{ cursor: dropRallyMode ? 'crosshair' : 'grab' }}
+    />
+  );
+};
