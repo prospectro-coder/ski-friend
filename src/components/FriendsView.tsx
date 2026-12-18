@@ -358,6 +358,18 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </button>
             </div>
 
+            <button
+              className="btn btn-ghost btn-full"
+              style={{
+                color: '#f87171',
+                borderColor: 'rgba(248,113,113,0.32)',
+                background: 'rgba(239,68,68,0.08)'
+              }}
+              onClick={onLeaveRoom}
+            >
+              <LogOut size={16} /> Выйти из группы
+            </button>
+
             {showQr && qrDataUrl && (
               <div
                 style={{
@@ -581,7 +593,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 className="ping-btn sos-btn"
                 onClick={() => onSendPing('Нужна помощь! Мои координаты на карте 🆘', true)}
               >
-                <ShieldAlert size={18} /> SOS — отправить точку помощи группе
+                <ShieldAlert size={18} /> SOS / Алерт — маяк + экономия батареи
               </button>
             </div>
           </div>

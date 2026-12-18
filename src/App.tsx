@@ -187,6 +187,7 @@ export const App: React.FC = () => {
   const [pendingInviteCode, setPendingInviteCode] = useState<string>('');
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
   const [pocketMode, setPocketMode] = useState<boolean>(false);
+  const [sosAlertMode, setSosAlertMode] = useState<boolean>(false);
   const [toast, setToast] = useState<{ text: string; sos?: boolean } | null>(null);
   const [offlineCacheProgress, setOfflineCacheProgress] = useState<{
     done: number;
@@ -419,8 +420,12 @@ export const App: React.FC = () => {
         });
       }
 
-      // Always stream live GPS to friends in group (throttled cleanly by battery mode)
-      const minIntervalMs = profileRef.current.batteryMode === 'eco' ? 4000 : 1500;
+      // Always stream live GPS to friends in group (throttled cleanly by alert / battery mode)
+      const minIntervalMs = sosRef.current
+        ? 20000
+        : profileRef.current.batteryMode === 'eco'
+          ? 4000
+          : 1500;
       if (Date.now() - lastSyncSentAtRef.current >= minIntervalMs) {
         pushMyTelemetryNow(nextLive);
       }
@@ -928,10 +933,50 @@ export const App: React.FC = () => {
       sosRef.current = sos;
       syncClientRef.current?.sendStatusPing(profile.id, profile.name, profile.color, text, sos);
       pushMyTelemetryNow();
-      showToast(sos ? '🆘 SOS отправлен всем в группе!' : `Статус отправлен: ${text}`, sos);
+      if (sos) {
+        setSosAlertMode(true);
+        if (hasNativeBackgroundGps()) {
+          updateNativeBackgroundConfig({
+            roomCode: roomCodeRef.current,
+            riderId: profile.id,
+            riderName: profile.name || 'Райдер',
+            gear: profile.gear,
+            color: profile.color,
+            shareEnabled: true,
+            ecoMode: true
+          });
+        }
+      }
+      showToast(sos ? '🆘 Режим Алерт включён: маяк SOS + макс. экономия батареи' : `Статус отправлен: ${text}`, sos);
     },
     [profile, pushMyTelemetryNow, showToast]
   );
+
+  const handleCancelSosAlert = useCallback(() => {
+    setSosAlertMode(false);
+    sosRef.current = false;
+    statusNoteRef.current = 'Всё в порядке, режим Алерт снят ✅';
+    syncClientRef.current?.sendStatusPing(
+      profile.id,
+      profile.name,
+      profile.color,
+      'Всё в порядке, режим Алерт снят ✅',
+      false
+    );
+    pushMyTelemetryNow();
+    if (hasNativeBackgroundGps()) {
+      updateNativeBackgroundConfig({
+        roomCode: roomCodeRef.current,
+        riderId: profile.id,
+        riderName: profile.name || 'Райдер',
+        gear: profile.gear,
+        color: profile.color,
+        shareEnabled: profile.shareGpsWithFriends,
+        ecoMode: profile.batteryMode === 'eco'
+      });
+    }
+    showToast('Режим Алерт отключён');
+  }, [profile, pushMyTelemetryNow, showToast]);
 
   const handleCenterOnMe = useCallback(() => {
     if (livePos) {
@@ -1674,8 +1719,8 @@ export const App: React.FC = () => {
         </button>
       </nav>
 
-      {/* Modals & OLED Pocket Shield */}
-      {pocketMode && (
+      {/* Modals & OLED Pocket / Ultra-Low-Power Alert Shield */}
+      {(pocketMode || sosAlertMode) && (
         <PocketModeOverlay
           speedKmh={livePos?.speedKmh ?? 0}
           maxSpeedKmh={currentSession?.maxSpeedKmh ?? 0}
@@ -1685,7 +1730,17 @@ export const App: React.FC = () => {
           isRecording={isRecording}
           roomCode={roomCode}
           friendsCount={friends.length}
-          onUnlock={() => setPocketMode(false)}
+          alertMode={sosAlertMode}
+          lat={livePos?.lat ?? null}
+          lng={livePos?.lng ?? null}
+          batteryLevel={batteryLevel}
+          onUnlock={() => {
+            if (sosAlertMode) {
+              handleCancelSosAlert();
+            } else {
+              setPocketMode(false);
+            }
+          }}
         />
       )}
       {showInstallGuide && <InstallSheet onClose={() => setShowInstallGuide(false)} />}
