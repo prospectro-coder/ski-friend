@@ -209,6 +209,7 @@ function upsertRiderInRoom(room, r, riderId) {
     statusNote:
       typeof r.statusNote === 'string' ? r.statusNote.slice(0, 80) : existing?.statusNote || '',
     sos: Boolean(r.sos),
+    phone: typeof r.phone === 'string' ? r.phone.slice(0, 24) : existing?.phone || '',
     battery: typeof r.battery === 'number' ? Math.round(r.battery) : existing?.battery ?? null,
     online: true,
     updatedAt: Date.now()
@@ -415,11 +416,17 @@ wss.on('connection', (ws, req) => {
       const riderId = ws.riderId || (typeof msg.riderId === 'string' ? msg.riderId.slice(0, 48) : null);
       if (!riderId) return;
       const existing = room.riders.get(riderId);
-      const text = String(msg.text || '').slice(0, 80);
+      const text = String(msg.text || '').slice(0, 120);
       const sos = Boolean(msg.sos);
+      const loud = Boolean(msg.loud);
+      const phone =
+        typeof msg.phone === 'string' && msg.phone.trim()
+          ? msg.phone.trim().slice(0, 24)
+          : existing?.phone || '';
       if (existing) {
         existing.statusNote = text;
         existing.sos = sos;
+        if (phone) existing.phone = phone;
         existing.updatedAt = Date.now();
         room.riders.set(riderId, existing);
       }
@@ -430,6 +437,8 @@ wss.on('connection', (ws, req) => {
         color: existing?.color || '#38bdf8',
         text,
         sos,
+        loud,
+        phone,
         lat: existing?.lat ?? null,
         lng: existing?.lng ?? null,
         piste: existing?.currentPiste || '',

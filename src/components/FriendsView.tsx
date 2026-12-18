@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Battery,
+  BellRing,
   CheckCircle2,
   Compass,
   Copy,
@@ -11,6 +12,7 @@ import {
   MapPin,
   Maximize2,
   Navigation,
+  PhoneCall,
   QrCode,
   Radio,
   Share2,
@@ -55,7 +57,7 @@ interface FriendsViewProps {
   onLeaveRoom: () => void;
   onLocateFriend: (friend: RiderTelemetry) => void;
   onFitAllFriends: () => void;
-  onSendPing: (text: string, sos?: boolean) => void;
+  onSendPing: (text: string, sos?: boolean, loud?: boolean) => void;
   onStartDropRally: () => void;
   onLocateRally: (rally: RallyPoint) => void;
   onDeleteRally: (id: string) => void;
@@ -94,6 +96,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [showQr, setShowQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [alertText, setAlertText] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   useEffect(() => {
@@ -358,17 +362,35 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </button>
             </div>
 
-            <button
-              className="btn btn-ghost btn-full"
-              style={{
-                color: '#f87171',
-                borderColor: 'rgba(248,113,113,0.32)',
-                background: 'rgba(239,68,68,0.08)'
-              }}
-              onClick={onLeaveRoom}
-            >
-              <LogOut size={16} /> Выйти из группы
-            </button>
+            {!confirmLeave ? (
+              <button
+                className="btn btn-ghost btn-full"
+                style={{
+                  color: '#f87171',
+                  borderColor: 'rgba(248,113,113,0.32)',
+                  background: 'rgba(239,68,68,0.08)'
+                }}
+                onClick={() => setConfirmLeave(true)}
+              >
+                <LogOut size={16} /> Выйти из группы
+              </button>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <button
+                  className="btn"
+                  style={{ background: '#dc2626', color: '#fff', fontWeight: 800 }}
+                  onClick={() => {
+                    setConfirmLeave(false);
+                    onLeaveRoom();
+                  }}
+                >
+                  <LogOut size={15} /> Да, выйти
+                </button>
+                <button className="btn btn-ghost" onClick={() => setConfirmLeave(false)}>
+                  Отмена
+                </button>
+              </div>
+            )}
 
             {showQr && qrDataUrl && (
               <div
@@ -478,13 +500,30 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           </div>
                         </div>
 
-                        <button
-                          className="btn btn-primary btn-sm"
-                          onClick={() => onLocateFriend(f)}
-                          disabled={f.lat === null}
-                        >
-                          <Navigation size={14} /> Найти
-                        </button>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          {f.phone && f.phone.replace(/[^\d+]/g, '') && (
+                            <a
+                              href={`tel:${f.phone.replace(/[^\d+]/g, '')}`}
+                              className="btn btn-sm"
+                              style={{
+                                background: 'rgba(34,197,94,0.18)',
+                                border: '1px solid rgba(34,197,94,0.45)',
+                                color: '#4ade80',
+                                textDecoration: 'none'
+                              }}
+                              title={`Позвонить ${f.name}`}
+                            >
+                              <PhoneCall size={14} />
+                            </a>
+                          )}
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => onLocateFriend(f)}
+                            disabled={f.lat === null}
+                          >
+                            <Navigation size={14} /> Найти
+                          </button>
+                        </div>
                       </div>
 
                       {(f.currentPiste || f.statusNote) && (
@@ -573,6 +612,47 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           </div>
         )}
 
+        {/* Loud Group Alert (Sound + Vibration + Call button for everyone in room) */}
+        {roomCode && (
+          <div
+            className="card"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              borderColor: 'rgba(249,115,22,0.45)',
+              background: 'linear-gradient(180deg, rgba(249,115,22,0.12), rgba(15,23,42,0.75))'
+            }}
+          >
+            <div className="card-title-row" style={{ marginBottom: 0 }}>
+              <h2 className="card-title" style={{ color: '#fb923c' }}>
+                <BellRing size={18} /> Громкое оповещение группе
+              </h2>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+              У всех друзей с открытым приложением сразу зазвучит резкая сирена, сработает вибрация и появится кнопка «Позвонить».
+            </div>
+            <input
+              className="field-input"
+              placeholder="Сообщение (напр. Жду у гондолы, перезвони!)"
+              maxLength={100}
+              value={alertText}
+              onChange={(e) => setAlertText(e.target.value)}
+            />
+            <button
+              className="btn btn-orange btn-full"
+              style={{ minHeight: 50, fontSize: 15, fontWeight: 900 }}
+              onClick={() => {
+                const msg = alertText.trim() || 'Срочно выходите на связь! 🔔';
+                onSendPing(msg, false, true);
+                setAlertText('');
+              }}
+            >
+              <BellRing size={18} /> Запустить оповещение всем (звук + вибро)
+            </button>
+          </div>
+        )}
+
         {/* Quick Glove-Friendly Status Pings */}
         {roomCode && (
           <div className="card">
@@ -584,16 +664,16 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 <button
                   key={p.label}
                   className="ping-btn"
-                  onClick={() => onSendPing(p.text, p.sos)}
+                  onClick={() => onSendPing(p.text, p.sos, false)}
                 >
                   {p.label}
                 </button>
               ))}
               <button
                 className="ping-btn sos-btn"
-                onClick={() => onSendPing('Нужна помощь! Мои координаты на карте 🆘', true)}
+                onClick={() => onSendPing('Нужна помощь! Мои координаты на карте 🆘', true, true)}
               >
-                <ShieldAlert size={18} /> SOS / Алерт — маяк + экономия батареи
+                <ShieldAlert size={18} /> Алерт / SOS — эконом-маяк (3с / 2.5м)
               </button>
             </div>
           </div>

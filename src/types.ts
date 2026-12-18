@@ -141,6 +141,7 @@ export interface RiderTelemetry {
   currentDifficulty: string;
   statusNote: string;
   sos: boolean;
+  phone?: string;
   battery: number | null;
   online: boolean;
   updatedAt: number;
@@ -166,6 +167,8 @@ export interface StatusPingEvent {
   color: string;
   text: string;
   sos: boolean;
+  loud?: boolean;
+  phone?: string;
   lat: number | null;
   lng: number | null;
   piste: string;
@@ -175,6 +178,7 @@ export interface StatusPingEvent {
 export interface UserProfile {
   id: string;
   name: string;
+  phone?: string;
   gear: GearType;
   color: string;
   batteryMode: 'accurate' | 'eco';

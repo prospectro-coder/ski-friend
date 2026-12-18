@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Battery, Lock, Radio, ShieldAlert, ShieldCheck } from 'lucide-react';
+import {
+  Battery,
+  Lock,
+  MessageSquare,
+  PhoneCall,
+  Radio,
+  ShieldAlert,
+  ShieldCheck,
+  Volume2,
+  VolumeX
+} from 'lucide-react';
 
 interface PocketModeOverlayProps {
   speedKmh: number;
@@ -11,16 +21,21 @@ interface PocketModeOverlayProps {
   roomCode: string;
   friendsCount: number;
   alertMode?: boolean;
+  alertMotion?: 'moving' | 'stationary';
   lat?: number | null;
   lng?: number | null;
   batteryLevel?: number | null;
+  sirenOn?: boolean;
+  onToggleSiren?: () => void;
   onUnlock: () => void;
 }
 
 /**
- * Pure OLED-Black anti-touch pocket shield & Ultra-Low-Power SOS Alert Beacon:
- * Keeps iPhone OLED screen pure black (~0 pixel draw) while blocking accidental touches
- * and throttling updates in Alert/SOS mode to maximize battery life in freezing conditions.
+ * Pure OLED-Black anti-touch pocket shield & Minimalist Ultra-Low-Power Adaptive Alert Mode:
+ * - Pure #000000 OLED screen (near-zero display draw)
+ * - Unmounts map & pauses polling while active
+ * - Adaptive burst GPS: 3s while moving, 2.5 min while stationary
+ * - Offline 1-tap 112 / SMS coordinates / on-demand 3kHz rescue siren
  */
 export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
   speedKmh,
@@ -32,9 +47,12 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
   roomCode,
   friendsCount,
   alertMode = false,
+  alertMotion = 'stationary',
   lat = null,
   lng = null,
   batteryLevel = null,
+  sirenOn = false,
+  onToggleSiren,
   onUnlock
 }) => {
   const [holdProgress, setHoldProgress] = useState(0);
@@ -64,9 +82,24 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
 
   useEffect(() => () => clearHold(), []);
 
+  const smsHref = (() => {
+    const coords =
+      lat !== null && lng !== null ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : 'нет GPS';
+    const alt = altitude !== null ? `, высота ${Math.round(altitude)}м` : '';
+    const trail = pisteName ? `, ${pisteName}` : '';
+    const maps =
+      lat !== null && lng !== null
+        ? ` https://maps.apple.com/?ll=${lat.toFixed(5)},${lng.toFixed(5)}`
+        : '';
+    const body = `SOS! Нужна помощь. Координаты: ${coords}${alt}${trail}${maps}`;
+    return `sms:?&body=${encodeURIComponent(body)}`;
+  })();
+
+  const batPct = batteryLevel !== null ? Math.round(batteryLevel * 100) : null;
+
   return (
     <div className="pocket-overlay" onContextMenu={(e) => e.preventDefault()}>
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, opacity: 0.7 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, opacity: 0.72 }}>
         <div
           style={{
             display: 'flex',
@@ -80,36 +113,107 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
           {alertMode ? <ShieldAlert size={15} /> : <Radio size={14} />}
           <span>
             {alertMode
-              ? 'РЕЖИМ АЛЕРТ (SOS) · ЭКО-БАТАРЕЯ'
+              ? alertMotion === 'moving'
+                ? 'АЛЕРТ · ДВИЖЕНИЕ (GPS 3 СЕК)'
+                : 'АЛЕРТ · НА МЕСТЕ (GPS 2.5 МИН)'
               : isRecording
                 ? 'ЗАПИСЬ ТРЕКА АКТИВНА'
                 : 'ЖИВОЙ GPS-РАДАР АКТИВЕН'}
-            {roomCode ? ` · ${roomCode} (${friendsCount})` : ''}
+            {roomCode ? ` · ${roomCode}` : ''}
+            {!alertMode && roomCode ? ` (${friendsCount})` : ''}
           </span>
         </div>
-        {pisteName && <div style={{ fontSize: 13, color: '#94a3b8' }}>{pisteName}</div>}
+        {pisteName && <div style={{ fontSize: 12.5, color: '#64748b' }}>{pisteName}</div>}
       </div>
 
       {alertMode ? (
-        <div className="tabular" style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10, opacity: 0.78 }}>
-          <div style={{ fontSize: 22, fontWeight: 900, color: '#f87171', letterSpacing: '0.02em' }}>
-            МАЯК ПОМОЩИ АКТИВЕН
+        <div
+          className="tabular"
+          style={{
+            textAlign: 'center',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 12,
+            width: '100%',
+            maxWidth: 320
+          }}
+        >
+          <div style={{ fontSize: 18, fontWeight: 900, color: '#ef4444', letterSpacing: '0.04em' }}>
+            ЭКО-МАЯК АКТИВЕН
           </div>
-          <div style={{ fontSize: 14, color: '#cbd5e1', fontWeight: 700 }}>
+
+          <div style={{ fontSize: 16, color: '#cbd5e1', fontWeight: 800 }}>
             {lat !== null && lng !== null
               ? `${lat.toFixed(5)}, ${lng.toFixed(5)}`
-              : 'Поиск GPS-координат…'}
+              : 'Определение GPS…'}
           </div>
-          <div style={{ fontSize: 12, color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-            <span>{altitude !== null ? `Высота ${Math.round(altitude)} м` : 'Высота —'}</span>
-            {batteryLevel !== null && (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <Battery size={13} /> {Math.round(batteryLevel * 100)}%
+
+          <div
+            style={{
+              fontSize: 12.5,
+              color: '#64748b',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 12
+            }}
+          >
+            <span>{altitude !== null ? `${Math.round(altitude)} м` : '— м'}</span>
+            {batPct !== null && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  color: batPct <= 15 ? '#f87171' : '#64748b'
+                }}
+              >
+                <Battery size={14} /> {batPct}%
               </span>
             )}
           </div>
-          <div style={{ fontSize: 11.5, color: '#475569', maxWidth: 280, margin: '4px auto 0', lineHeight: 1.4 }}>
-            Экран переведён в чёрный OLED, карта и лишние опросы остановлены, GPS-маяк отправляется раз в 20 сек для максимального ресурса батареи.
+
+          {/* Minimalist dim rescue actions on pure black OLED */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, width: '100%', marginTop: 6 }}>
+            <a
+              href="tel:112"
+              className="btn btn-sm"
+              style={{
+                background: 'rgba(239,68,68,0.12)',
+                border: '1px solid rgba(239,68,68,0.35)',
+                color: '#fca5a5',
+                textDecoration: 'none',
+                minHeight: 46
+              }}
+            >
+              <PhoneCall size={15} /> 112
+            </a>
+            <a
+              href={smsHref}
+              className="btn btn-sm"
+              style={{
+                background: 'rgba(148,163,184,0.08)',
+                border: '1px solid rgba(148,163,184,0.28)',
+                color: '#cbd5e1',
+                textDecoration: 'none',
+                minHeight: 46
+              }}
+            >
+              <MessageSquare size={15} /> SMS
+            </a>
+            <button
+              className="btn btn-sm"
+              onClick={onToggleSiren}
+              style={{
+                background: sirenOn ? 'rgba(239,68,68,0.28)' : 'rgba(148,163,184,0.08)',
+                border: `1px solid ${sirenOn ? '#ef4444' : 'rgba(148,163,184,0.28)'}`,
+                color: sirenOn ? '#fecaca' : '#cbd5e1',
+                minHeight: 46
+              }}
+            >
+              {sirenOn ? <VolumeX size={15} /> : <Volume2 size={15} />} Сирена
+            </button>
           </div>
         </div>
       ) : (
@@ -123,11 +227,11 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
         </div>
       )}
 
-      <div style={{ width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-        <div style={{ fontSize: 11.5, color: '#475569', textAlign: 'center', display: 'flex', alignItems: 'center', gap: 6 }}>
-          <ShieldCheck size={14} />{' '}
+      <div style={{ width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        <div style={{ fontSize: 11, color: '#475569', textAlign: 'center', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <ShieldCheck size={13} />{' '}
           {alertMode
-            ? 'OLED-экран 0% яркости пикселей · минимальный расход АКБ'
+            ? 'Карта усыплена · OLED 0% · макс. ресурс батареи'
             : 'OLED-экран: защита от случайных нажатий в кармане'}
         </div>
 

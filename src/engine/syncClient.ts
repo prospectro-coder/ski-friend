@@ -168,6 +168,8 @@ export class FriendSyncClient {
         color: String(msg.color || '#38bdf8'),
         text: String(msg.text || ''),
         sos: Boolean(msg.sos),
+        loud: Boolean(msg.loud),
+        phone: typeof msg.phone === 'string' ? msg.phone : '',
         lat: typeof msg.lat === 'number' ? msg.lat : null,
         lng: typeof msg.lng === 'number' ? msg.lng : null,
         piste: String(msg.piste || ''),
@@ -194,8 +196,26 @@ export class FriendSyncClient {
     }
   }
 
-  sendStatusPing(riderId: string, riderName: string, color: string, text: string, sos = false): void {
-    const payload = { type: 'status_ping', riderId, riderName, color, text, sos, serverTime: Date.now() };
+  sendStatusPing(
+    riderId: string,
+    riderName: string,
+    color: string,
+    text: string,
+    sos = false,
+    loud = false,
+    phone = ''
+  ): void {
+    const payload = {
+      type: 'status_ping',
+      riderId,
+      riderName,
+      color,
+      text,
+      sos,
+      loud,
+      phone,
+      serverTime: Date.now()
+    };
     this.rawSend(payload);
     if (this.bc) {
       try {

@@ -30,6 +30,7 @@ export function loadUserProfile(): UserProfile {
       return {
         id: parsed.id || randomId('rider'),
         name: parsed.name || 'Роман',
+        phone: typeof parsed.phone === 'string' ? parsed.phone : '',
         gear: parsed.gear === 'ski' ? 'ski' : 'snowboard',
         color: parsed.color || AVATAR_COLORS[0],
         batteryMode: parsed.batteryMode === 'eco' ? 'eco' : 'accurate',
@@ -46,6 +47,7 @@ export function loadUserProfile(): UserProfile {
   const fresh: UserProfile = {
     id: randomId('rider'),
     name: 'Роман',
+    phone: '',
     gear: 'snowboard',
     color: AVATAR_COLORS[0],
     batteryMode: 'accurate',

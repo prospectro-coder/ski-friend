@@ -279,6 +279,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div>
+            <label style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700 }}>
+              Телефон (для кнопки «Позвонить» в оповещениях)
+            </label>
+            <input
+              className="field-input"
+              type="tel"
+              placeholder="+7 999 123-45-67"
+              style={{ marginTop: 6 }}
+              value={profile.phone || ''}
+              maxLength={24}
+              onChange={(e) => onUpdateProfile({ phone: e.target.value })}
+            />
+          </div>
+
+          <div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700, marginBottom: 6 }}>
               Снаряд
             </div>

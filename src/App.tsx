@@ -27,6 +27,12 @@ import { TracksView } from './components/TracksView';
 import { SettingsView } from './components/SettingsView';
 import { InstallSheet, JoinGroupSheet, RallySheet } from './components/InstallSheet';
 import { PocketModeOverlay } from './components/PocketModeOverlay';
+import { IncomingAlertModal } from './components/IncomingAlertModal';
+import {
+  installAudioAutoUnlock,
+  startLoudAlertSiren,
+  stopLoudAlertSiren
+} from './engine/alertSound';
 import { apiUrl } from './engine/apiOrigin';
 import {
   drainNativeBackgroundBuffer,
@@ -188,6 +194,11 @@ export const App: React.FC = () => {
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
   const [pocketMode, setPocketMode] = useState<boolean>(false);
   const [sosAlertMode, setSosAlertMode] = useState<boolean>(false);
+  const [alertMotion, setAlertMotion] = useState<'moving' | 'stationary'>('stationary');
+  const [sirenOn, setSirenOn] = useState<boolean>(false);
+  const [incomingAlert, setIncomingAlert] = useState<StatusPingEvent | null>(null);
+  const lowBatteryNotifiedRef = useRef<boolean>(false);
+  const alertLastPosRef = useRef<{ lat: number; lng: number; movedAt: number } | null>(null);
   const [toast, setToast] = useState<{ text: string; sos?: boolean } | null>(null);
   const [offlineCacheProgress, setOfflineCacheProgress] = useState<{
     done: number;
@@ -316,6 +327,7 @@ export const App: React.FC = () => {
       currentDifficulty: pos?.pisteDifficulty ?? '',
       statusNote: statusNoteRef.current,
       sos: sosRef.current,
+      phone: prof.phone || '',
       battery: batteryRef.current,
       online: true,
       updatedAt: Date.now()
@@ -775,7 +787,11 @@ export const App: React.FC = () => {
       },
       onStatusPing: (ping: StatusPingEvent) => {
         if (ping.riderId === profileRef.current.id) return;
-        showToast(`${ping.sos ? '🆘 ' : ''}${ping.riderName}: ${ping.text}`, ping.sos);
+        if (ping.loud || ping.sos) {
+          startLoudAlertSiren(15000);
+          setIncomingAlert(ping);
+        }
+        showToast(`${ping.sos ? '🆘 ' : ping.loud ? '🔔 ' : ''}${ping.riderName}: ${ping.text}`, ping.sos || ping.loud);
       }
     });
     syncClientRef.current = client;
@@ -927,11 +943,160 @@ export const App: React.FC = () => {
     showToast('Вы вышли из группы');
   }, [showToast]);
 
+  // Auto-unlock iOS Safari AudioContext on first touch so incoming loud alerts sound immediately
+  useEffect(() => installAudioAutoUnlock(), []);
+
+  // Adaptive Duty-Cycled Burst GPS during Alert (SOS) mode:
+  // - Stops continuous watchPosition to power down GPS chip
+  // - Moving (speed >= 3 km/h or >= 15m): wakes GPS every 3 seconds
+  // - Stationary (>= 25s without movement): wakes GPS every 2.5 minutes (150s)
+  // - Low battery (< 15%): auto-sends final critical coordinates to the group
+  useEffect(() => {
+    if (!sosAlertMode) {
+      lowBatteryNotifiedRef.current = false;
+      alertLastPosRef.current = null;
+      return;
+    }
+
+    // Stop continuous high-drain browser GPS watch while in Alert mode
+    if (watchIdRef.current !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+
+    let cancelled = false;
+    let burstTimer: number | null = null;
+    const initSpeed = livePosRef.current?.speedKmh ?? 0;
+    let isMoving = initSpeed >= 3;
+    setAlertMotion(isMoving ? 'moving' : 'stationary');
+
+    if (livePosRef.current) {
+      alertLastPosRef.current = {
+        lat: livePosRef.current.lat,
+        lng: livePosRef.current.lng,
+        movedAt: Date.now()
+      };
+    }
+
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      if (burstTimer !== null) window.clearTimeout(burstTimer);
+      burstTimer = window.setTimeout(runBurst, delayMs);
+    };
+
+    const evaluateMotionAndBattery = (lat: number, lng: number, speedKmh: number, alt: number | null, piste: string) => {
+      const now = Date.now();
+      const prev = alertLastPosRef.current;
+      const movedM = prev ? haversineMeters(prev.lat, prev.lng, lat, lng) : 0;
+
+      if (speedKmh >= 3 || movedM >= 15) {
+        isMoving = true;
+        alertLastPosRef.current = { lat, lng, movedAt: now };
+      } else if (!prev) {
+        alertLastPosRef.current = { lat, lng, movedAt: now };
+      } else if (now - prev.movedAt >= 25000) {
+        isMoving = false;
+      }
+
+      setAlertMotion(isMoving ? 'moving' : 'stationary');
+
+      // Auto-send final low-battery warning once if battery drops <= 15%
+      const bat = batteryRef.current;
+      if (bat !== null && bat <= 0.15 && !lowBatteryNotifiedRef.current) {
+        lowBatteryNotifiedRef.current = true;
+        const pct = Math.round(bat * 100);
+        const altStr = alt !== null ? `, ${Math.round(alt)}м` : '';
+        const trailStr = piste ? `, ${piste}` : '';
+        const prof = profileRef.current;
+        syncClientRef.current?.sendStatusPing(
+          prof.id,
+          prof.name || 'Райдер',
+          prof.color,
+          `⚠️ Батарея ${pct}%! Последняя точка: ${lat.toFixed(5)}, ${lng.toFixed(5)}${altStr}${trailStr}`,
+          true,
+          true,
+          prof.phone || ''
+        );
+      }
+    };
+
+    const runBurst = () => {
+      if (cancelled) return;
+      if (hasNativeBackgroundGps()) {
+        const cur = livePosRef.current;
+        if (cur) {
+          evaluateMotionAndBattery(cur.lat, cur.lng, cur.speedKmh, cur.altitude, cur.pisteName);
+          pushMyTelemetryNow(cur);
+        }
+        scheduleNext(isMoving ? 3000 : 150000);
+        return;
+      }
+
+      if (!('geolocation' in navigator)) {
+        scheduleNext(150000);
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (cancelled) return;
+          ingestRawFix({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            altitude: pos.coords.altitude,
+            speedMs: pos.coords.speed,
+            accuracy: pos.coords.accuracy,
+            heading: pos.coords.heading,
+            timestamp: pos.timestamp || Date.now()
+          });
+          const cur = livePosRef.current;
+          const spd = Math.max(cur?.speedKmh ?? 0, (pos.coords.speed ?? 0) * 3.6);
+          evaluateMotionAndBattery(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            spd,
+            pos.coords.altitude,
+            cur?.pisteName || ''
+          );
+          pushMyTelemetryNow();
+          scheduleNext(isMoving ? 3000 : 150000);
+        },
+        () => {
+          if (cancelled) return;
+          scheduleNext(isMoving ? 5000 : 150000);
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+      );
+    };
+
+    // Initial delay: 3s if moving, 10s first verification if stationary
+    scheduleNext(isMoving ? 3000 : 10000);
+
+    return () => {
+      cancelled = true;
+      if (burstTimer !== null) window.clearTimeout(burstTimer);
+      stopLoudAlertSiren();
+      setSirenOn(false);
+      // Restore continuous GPS watch after leaving Alert mode
+      if (gpsActive && !hasNativeBackgroundGps()) {
+        startGpsWatch(false);
+      }
+    };
+  }, [sosAlertMode, gpsActive, ingestRawFix, pushMyTelemetryNow, startGpsWatch]);
+
   const handleSendPing = useCallback(
-    (text: string, sos = false) => {
+    (text: string, sos = false, loud = false) => {
       statusNoteRef.current = text;
       sosRef.current = sos;
-      syncClientRef.current?.sendStatusPing(profile.id, profile.name, profile.color, text, sos);
+      syncClientRef.current?.sendStatusPing(
+        profile.id,
+        profile.name,
+        profile.color,
+        text,
+        sos,
+        loud || sos,
+        profile.phone || ''
+      );
       pushMyTelemetryNow();
       if (sos) {
         setSosAlertMode(true);
@@ -947,7 +1112,14 @@ export const App: React.FC = () => {
           });
         }
       }
-      showToast(sos ? '🆘 Режим Алерт включён: маяк SOS + макс. экономия батареи' : `Статус отправлен: ${text}`, sos);
+      showToast(
+        sos
+          ? '🆘 Режим Алерт включён: адаптивный маяк + макс. экономия батареи'
+          : loud
+            ? '🔔 Громкое оповещение (звук + вибро) отправлено всей группе!'
+            : `Статус отправлен: ${text}`,
+        sos || loud
+      );
     },
     [profile, pushMyTelemetryNow, showToast]
   );
@@ -955,13 +1127,17 @@ export const App: React.FC = () => {
   const handleCancelSosAlert = useCallback(() => {
     setSosAlertMode(false);
     sosRef.current = false;
+    stopLoudAlertSiren();
+    setSirenOn(false);
     statusNoteRef.current = 'Всё в порядке, режим Алерт снят ✅';
     syncClientRef.current?.sendStatusPing(
       profile.id,
       profile.name,
       profile.color,
       'Всё в порядке, режим Алерт снят ✅',
-      false
+      false,
+      false,
+      profile.phone || ''
     );
     pushMyTelemetryNow();
     if (hasNativeBackgroundGps()) {
@@ -1175,8 +1351,9 @@ export const App: React.FC = () => {
       )}
 
       <div className="main-stage">
-        {/* Persistent Winter Alpine Map Stage */}
+        {/* Persistent Winter Alpine Map Stage (unmounted during Alert mode to save battery) */}
         <div className="map-stage">
+          {!sosAlertMode && (
           <SkiMap
             center={mapCenter}
             zoom={14}
@@ -1210,6 +1387,7 @@ export const App: React.FC = () => {
             fitBoundsRequest={fitBoundsRequest}
             zoomRequest={zoomRequest}
           />
+          )}
 
           {/* Map Overlays */}
           {tab === 'map' && (
@@ -1731,15 +1909,57 @@ export const App: React.FC = () => {
           roomCode={roomCode}
           friendsCount={friends.length}
           alertMode={sosAlertMode}
+          alertMotion={alertMotion}
           lat={livePos?.lat ?? null}
           lng={livePos?.lng ?? null}
           batteryLevel={batteryLevel}
+          sirenOn={sirenOn}
+          onToggleSiren={() => {
+            if (sirenOn) {
+              stopLoudAlertSiren();
+              setSirenOn(false);
+            } else {
+              startLoudAlertSiren(60000);
+              setSirenOn(true);
+            }
+          }}
           onUnlock={() => {
             if (sosAlertMode) {
               handleCancelSosAlert();
             } else {
               setPocketMode(false);
             }
+          }}
+        />
+      )}
+      {incomingAlert && (
+        <IncomingAlertModal
+          alert={incomingAlert}
+          distanceText={
+            livePos && incomingAlert.lat !== null && incomingAlert.lng !== null
+              ? formatDistanceRu(
+                  haversineMeters(livePos.lat, livePos.lng, incomingAlert.lat, incomingAlert.lng)
+                )
+              : null
+          }
+          onLocate={() => {
+            stopLoudAlertSiren();
+            if (incomingAlert.lat !== null && incomingAlert.lng !== null) {
+              setSelectedFriendId(incomingAlert.riderId);
+              setFollowUser(false);
+              setTab('map');
+              setFlyToRequest({
+                lat: incomingAlert.lat,
+                lng: incomingAlert.lng,
+                zoom: 16,
+                seq: Date.now()
+              });
+            }
+            setIncomingAlert(null);
+          }}
+          onDismiss={() => {
+            stopLoudAlertSiren();
+            setIncomingAlert(null);
           }}
         />
       )}
