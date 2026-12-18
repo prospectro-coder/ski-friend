@@ -18,6 +18,7 @@ import {
   Share2,
   ShieldAlert,
   Trash2,
+  UserMinus,
   UserPlus,
   Users
 } from 'lucide-react';
@@ -55,6 +56,7 @@ interface FriendsViewProps {
   onCreateRoom: () => Promise<void>;
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
+  onKickFriend: (friend: RiderTelemetry) => void;
   onLocateFriend: (friend: RiderTelemetry) => void;
   onFitAllFriends: () => void;
   onSendPing: (text: string, sos?: boolean, loud?: boolean) => void;
@@ -85,6 +87,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
+  onKickFriend,
   onLocateFriend,
   onFitAllFriends,
   onSendPing,
@@ -97,6 +100,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
   const [alertText, setAlertText] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -523,6 +527,35 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           >
                             <Navigation size={14} /> Найти
                           </button>
+                          {confirmKickId === f.id ? (
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <button
+                                className="btn btn-sm"
+                                style={{ background: '#dc2626', color: '#fff', fontWeight: 800 }}
+                                onClick={() => {
+                                  setConfirmKickId(null);
+                                  onKickFriend(f);
+                                }}
+                              >
+                                Да
+                              </button>
+                              <button
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => setConfirmKickId(null)}
+                              >
+                                Нет
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              style={{ color: '#f87171', borderColor: 'rgba(248,113,113,0.3)' }}
+                              onClick={() => setConfirmKickId(f.id)}
+                              title={`Выгнать ${f.name} из группы`}
+                            >
+                              <UserMinus size={14} />
+                            </button>
+                          )}
                         </div>
                       </div>
 

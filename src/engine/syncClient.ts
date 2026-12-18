@@ -9,6 +9,7 @@ export interface SyncCallbacks {
   onRiderUpdate: (rider: RiderTelemetry) => void;
   onRallyUpdate: (rallyPoints: RallyPoint[], latest?: RallyPoint) => void;
   onStatusPing: (ping: StatusPingEvent) => void;
+  onKicked?: (targetRiderId: string, byName: string) => void;
   onAck?: (serverTime: number, roomRiders: number) => void;
 }
 
@@ -160,6 +161,8 @@ export class FriendSyncClient {
         Array.isArray(msg.rallyPoints) ? (msg.rallyPoints as RallyPoint[]) : [],
         msg.latest as RallyPoint | undefined
       );
+    } else if (msg.type === 'kicked' && typeof msg.targetRiderId === 'string') {
+      this.callbacks.onKicked?.(msg.targetRiderId, String(msg.byName || 'Участник'));
     } else if (msg.type === 'status_ping') {
       this.callbacks.onStatusPing({
         id: `${msg.riderId}-${msg.serverTime || Date.now()}`,
@@ -249,6 +252,10 @@ export class FriendSyncClient {
   leaveRoom(): void {
     this.rawSend({ type: 'leave' });
     this.disconnect(false);
+  }
+
+  kickRider(targetRiderId: string, byName: string): void {
+    this.rawSend({ type: 'kick', targetRiderId, byName });
   }
 
   disconnect(destroyListeners = true): void {

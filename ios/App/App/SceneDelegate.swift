@@ -1,4 +1,5 @@
 import UIKit
+import AVFoundation
 import CoreLocation
 import Capacitor
 
@@ -39,6 +40,13 @@ public class BackgroundGpsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         locationManager.pausesLocationUpdatesAutomatically = false
         DispatchQueue.main.async {
             UIDevice.current.isBatteryMonitoringEnabled = true
+            // Bypass iPhone hardware Silent Switch for alarm/alert sirens
+            do {
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.duckOthers])
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch {
+                // ignore
+            }
         }
     }
 

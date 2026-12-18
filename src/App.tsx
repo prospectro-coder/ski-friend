@@ -792,6 +792,19 @@ export const App: React.FC = () => {
           setIncomingAlert(ping);
         }
         showToast(`${ping.sos ? '🆘 ' : ping.loud ? '🔔 ' : ''}${ping.riderName}: ${ping.text}`, ping.sos || ping.loud);
+      },
+      onKicked: (targetRiderId, byName) => {
+        if (targetRiderId === profileRef.current.id) {
+          syncClientRef.current?.disconnect(false);
+          setRoomCode('');
+          saveRoomCode('');
+          setFriends([]);
+          setRallyPoints([]);
+          setSosAlertMode(false);
+          showToast(`Тебя исключили из группы (${byName})`, true);
+        } else {
+          setFriends((prev) => prev.filter((f) => f.id !== targetRiderId));
+        }
       }
     });
     syncClientRef.current = client;
@@ -942,6 +955,16 @@ export const App: React.FC = () => {
     setRallyPoints([]);
     showToast('Вы вышли из группы');
   }, [showToast]);
+
+  const handleKickFriend = useCallback(
+    (friend: RiderTelemetry) => {
+      syncClientRef.current?.kickRider(friend.id, profile.name || 'Участник');
+      setFriends((prev) => prev.filter((f) => f.id !== friend.id));
+      if (selectedFriendId === friend.id) setSelectedFriendId(null);
+      showToast(`${friend.name} исключён из группы`);
+    },
+    [profile.name, selectedFriendId, showToast]
+  );
 
   // Auto-unlock iOS Safari AudioContext on first touch so incoming loud alerts sound immediately
   useEffect(() => installAudioAutoUnlock(), []);
@@ -1781,6 +1804,7 @@ export const App: React.FC = () => {
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
             onLeaveRoom={handleLeaveRoom}
+            onKickFriend={handleKickFriend}
             onLocateFriend={handleLocateFriend}
             onFitAllFriends={handleFitAllFriends}
             onSendPing={handleSendPing}

@@ -490,6 +490,25 @@ wss.on('connection', (ws, req) => {
       room.riders.delete(ws.riderId);
       broadcastRoom(room, serializeRoom(room));
       ws.riderId = null;
+      return;
+    }
+
+    if (msg.type === 'kick' && typeof msg.targetRiderId === 'string') {
+      const targetId = msg.targetRiderId.slice(0, 48);
+      const byName = String(msg.byName || 'Участник').slice(0, 28);
+      room.riders.delete(targetId);
+      broadcastRoom(room, {
+        type: 'kicked',
+        targetRiderId: targetId,
+        byName,
+        serverTime: Date.now()
+      });
+      for (const client of room.clients) {
+        if (client.riderId === targetId) {
+          client.riderId = null;
+        }
+      }
+      broadcastRoom(room, serializeRoom(room));
     }
   });
 
