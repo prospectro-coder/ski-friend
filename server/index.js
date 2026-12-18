@@ -68,7 +68,8 @@ function getOrCreateRoom(code) {
       lastActivity: Date.now(),
       riders: new Map(),
       rallyPoints: new Map(),
-      clients: new Set()
+      clients: new Set(),
+      kickedIds: new Map()
     };
     rooms.set(clean, room);
   }
@@ -394,6 +395,12 @@ wss.on('connection', (ws, req) => {
       const r = msg.rider;
       if (!r || typeof r.id !== 'string' || !r.id) return;
       const riderId = r.id.slice(0, 48);
+      // Block recently kicked riders from silently re-adding themselves
+      const kickedAt = room.kickedIds?.get(riderId);
+      if (kickedAt && Date.now() - kickedAt < 10 * 60 * 1000) {
+        if (ws.readyState === 1) ws.close(4001, 'kicked');
+        return;
+      }
       ws.riderId = riderId;
       const riderState = upsertRiderInRoom(room, r, riderId);
 
@@ -497,6 +504,7 @@ wss.on('connection', (ws, req) => {
       const targetId = msg.targetRiderId.slice(0, 48);
       const byName = String(msg.byName || 'Участник').slice(0, 28);
       room.riders.delete(targetId);
+      if (room.kickedIds) room.kickedIds.set(targetId, Date.now());
       broadcastRoom(room, {
         type: 'kicked',
         targetRiderId: targetId,
@@ -506,6 +514,11 @@ wss.on('connection', (ws, req) => {
       for (const client of room.clients) {
         if (client.riderId === targetId) {
           client.riderId = null;
+          try {
+            client.close(4001, 'kicked');
+          } catch {
+            // ignore
+          }
         }
       }
       broadcastRoom(room, serializeRoom(room));
@@ -516,9 +529,15 @@ wss.on('connection', (ws, req) => {
     room.clients.delete(ws);
     if (ws.riderId && room.riders.has(ws.riderId)) {
       const r = room.riders.get(ws.riderId);
-      r.online = false;
-      room.riders.set(ws.riderId, r);
-      broadcastRoom(room, { type: 'rider_update', rider: r, serverTime: Date.now() });
+      if (r.lat === null && r.lng === null) {
+        // Remove ghost riders that disconnected without ever sharing GPS
+        room.riders.delete(ws.riderId);
+        broadcastRoom(room, serializeRoom(room));
+      } else {
+        r.online = false;
+        room.riders.set(ws.riderId, r);
+        broadcastRoom(room, { type: 'rider_update', rider: r, serverTime: Date.now() });
+      }
     }
   });
 });

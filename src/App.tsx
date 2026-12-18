@@ -1242,7 +1242,10 @@ export const App: React.FC = () => {
         loud || sos,
         profile.phone || ''
       );
-      pushMyTelemetryNow();
+      // Only push telemetry if GPS is active (prevents ghost rider creation on alert pings)
+      if (livePosRef.current) {
+        pushMyTelemetryNow();
+      }
       if (sos) {
         setSosAlertMode(true);
         if (hasNativeBackgroundGps()) {
