@@ -10,6 +10,8 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react';
+import { setAlertMediaVolume } from '../engine/alertSound';
+import { enterFriendsDeviceMode, exitFriendsDeviceMode } from '../engine/nativeGps';
 
 interface PocketModeOverlayProps {
   speedKmh: number;
@@ -113,6 +115,17 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
   };
 
   useEffect(() => () => clearHold(), []);
+
+  // Automatically set minimum hardware brightness + maximum volume while OLED mode is active,
+  // and restore original brightness & volume immediately on exit.
+  useEffect(() => {
+    enterFriendsDeviceMode();
+    setAlertMediaVolume(1.0);
+    return () => {
+      exitFriendsDeviceMode();
+      setAlertMediaVolume(0.85);
+    };
+  }, []);
 
   const smsHref = (() => {
     const coords =
