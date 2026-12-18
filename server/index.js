@@ -361,11 +361,13 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
   const requestedCode = sanitizeRoomCode(url.searchParams.get('room'));
-  const room = getOrCreateRoom(requestedCode || generateRoomCode());
+  const isAdmin = url.searchParams.get('admin') === '1';
+  const room = getOrCreateRoom(requestedCode || 'SKI-ALL');
 
   ws.isAlive = true;
   ws.roomCode = room.code;
   ws.riderId = null;
+  ws.isAdmin = isAdmin;
   room.clients.add(ws);
 
   ws.on('pong', () => {
@@ -392,6 +394,8 @@ wss.on('connection', (ws, req) => {
     }
 
     if (msg.type === 'telemetry' || msg.type === 'hello') {
+      // Invisible desktop admin sockets NEVER appear as visible riders
+      if (ws.isAdmin) return;
       const r = msg.rider;
       if (!r || typeof r.id !== 'string' || !r.id) return;
       const riderId = r.id.slice(0, 48);
@@ -436,6 +440,7 @@ wss.on('connection', (ws, req) => {
         if (phone) existing.phone = phone;
         existing.updatedAt = Date.now();
         room.riders.set(riderId, existing);
+        broadcastRoom(room, { type: 'rider_update', rider: existing, serverTime: existing.updatedAt });
       }
       broadcastRoom(room, {
         type: 'status_ping',

@@ -21,6 +21,7 @@ export interface SyncCallbacks {
  */
 export class FriendSyncClient {
   private roomCode = '';
+  private adminStealth = false;
   private ws: WebSocket | null = null;
   private bc: BroadcastChannel | null = null;
   private reconnectTimer: number | null = null;
@@ -57,13 +58,14 @@ export class FriendSyncClient {
     }
   };
 
-  connect(roomCode: string): void {
+  connect(roomCode: string, adminStealth = false): void {
     const clean = roomCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
     if (!clean) return;
 
     this.disconnect(false);
     this.destroyed = false;
     this.roomCode = clean;
+    this.adminStealth = adminStealth;
     this.reconnectAttempt = 0;
 
     if (typeof BroadcastChannel !== 'undefined') {
@@ -79,7 +81,7 @@ export class FriendSyncClient {
   }
 
   private buildWsUrl(): string {
-    return wsUrl(this.roomCode);
+    return wsUrl(this.roomCode, this.adminStealth);
   }
 
   private startKeepAlive(): void {
@@ -114,7 +116,7 @@ export class FriendSyncClient {
         this.reconnectAttempt = 0;
         this.callbacks.onStatusChange('connected');
         this.startKeepAlive();
-        if (this.latestTelemetry) {
+        if (this.latestTelemetry && !this.adminStealth) {
           this.rawSend({ type: 'hello', rider: this.latestTelemetry });
         }
       };
@@ -189,6 +191,7 @@ export class FriendSyncClient {
   }
 
   sendTelemetry(rider: RiderTelemetry): void {
+    if (this.adminStealth) return;
     this.latestTelemetry = rider;
     this.rawSend({ type: 'telemetry', rider });
     if (this.bc) {

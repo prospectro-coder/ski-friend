@@ -1,2 +1,2 @@
-export const APP_VERSION = '2.4.2';
-export const APP_BUILD_LABEL = 'Фикс лишних участников при оповещении · 18.12.2026';
+export const APP_VERSION = '2.5.0';
+export const APP_BUILD_LABEL = 'Общая группа + Невидимый админ + Отключение SOS · 18.12.2026';

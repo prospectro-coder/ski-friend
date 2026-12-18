@@ -51,6 +51,9 @@ interface FriendsViewProps {
   } | null;
   friends: RiderTelemetry[];
   rallyPoints: RallyPoint[];
+  isAdminStealth?: boolean;
+  mySosActive?: boolean;
+  onCancelMySos?: () => void;
   onEnableGps: () => void;
   onToggleShareGps: () => void;
   onCreateRoom: () => Promise<void>;
@@ -82,6 +85,9 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   myPosition,
   friends,
   rallyPoints,
+  isAdminStealth = false,
+  mySosActive = false,
+  onCancelMySos,
   onEnableGps,
   onToggleShareGps,
   onCreateRoom,
@@ -187,6 +193,49 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         </div>
 
         {/* Own Live GPS Visibility Card */}
+        {isAdminStealth && (
+          <div
+            className="card"
+            style={{
+              background: 'linear-gradient(135deg, rgba(168,85,247,0.18), rgba(15,23,42,0.85))',
+              borderColor: 'rgba(168,85,247,0.45)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4
+            }}
+          >
+            <div style={{ fontWeight: 900, fontSize: 14, color: '#d8b4fe' }}>
+              👁 Админ-режим (невидимка с компьютера)
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+              Ты видишь всех пользователей в общей группе <b>{roomCode || 'SKI-ALL'}</b>, но тебя никто не видит и ты не добавляешься в список участников.
+            </div>
+          </div>
+        )}
+
+        {mySosActive && onCancelMySos && (
+          <div
+            className="card"
+            style={{
+              background: 'rgba(220,38,38,0.18)',
+              borderColor: 'rgba(239,68,68,0.6)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10
+            }}
+          >
+            <div style={{ fontWeight: 900, fontSize: 15, color: '#fca5a5' }}>
+              🆘 Твой SOS-сигнал сейчас активен
+            </div>
+            <button
+              className="btn btn-full"
+              style={{ background: '#22c55e', color: '#052e16', fontWeight: 900, minHeight: 48 }}
+              onClick={onCancelMySos}
+            >
+              <CheckCircle2 size={18} /> Выключить мой SOS-сигнал
+            </button>
+          </div>
+        )}
         <div
           className="card"
           style={{
@@ -702,12 +751,28 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   {p.label}
                 </button>
               ))}
-              <button
-                className="ping-btn sos-btn"
-                onClick={() => onSendPing('Нужна помощь! Мои координаты на карте 🆘', true, true)}
-              >
-                <ShieldAlert size={18} /> Алерт / SOS — ультра-эко (15с / 5м)
-              </button>
+              {mySosActive && onCancelMySos ? (
+                <button
+                  className="ping-btn"
+                  style={{
+                    gridColumn: '1 / -1',
+                    background: 'rgba(34,197,94,0.18)',
+                    borderColor: 'rgba(34,197,94,0.5)',
+                    color: '#4ade80',
+                    fontWeight: 900
+                  }}
+                  onClick={onCancelMySos}
+                >
+                  <CheckCircle2 size={18} /> Выключить мой SOS-сигнал
+                </button>
+              ) : (
+                <button
+                  className="ping-btn sos-btn"
+                  onClick={() => onSendPing('Нужна помощь! Мои координаты на карте 🆘', true, true)}
+                >
+                  <ShieldAlert size={18} /> Алерт / SOS — ультра-эко (15с / 5м)
+                </button>
+              )}
             </div>
           </div>
         )}

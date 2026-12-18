@@ -33,7 +33,7 @@ import {
   startLoudAlertSiren,
   stopLoudAlertSiren
 } from './engine/alertSound';
-import { apiUrl } from './engine/apiOrigin';
+import { apiUrl, isDesktopAdminBrowser } from './engine/apiOrigin';
 import {
   drainNativeBackgroundBuffer,
   hasNativeBackgroundGps,
@@ -194,6 +194,7 @@ export const App: React.FC = () => {
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
   const [pocketMode, setPocketMode] = useState<boolean>(false);
   const [sosAlertMode, setSosAlertMode] = useState<boolean>(false);
+  const [mySosActive, setMySosActive] = useState<boolean>(false);
   const [alertStatusText, setAlertStatusText] = useState<string>('АЛЕРТ · ГЛУБОКИЙ СОН');
   const [sirenOn, setSirenOn] = useState<boolean>(false);
   const [incomingAlert, setIncomingAlert] = useState<StatusPingEvent | null>(null);
@@ -255,6 +256,8 @@ export const App: React.FC = () => {
     [kpBundle]
   );
 
+  const isAdminStealth = useMemo(() => isDesktopAdminBrowser(), []);
+
   const isStandalone = useMemo(() => {
     if (typeof window === 'undefined') return false;
     const nav = window.navigator as Navigator & { standalone?: boolean };
@@ -301,6 +304,7 @@ export const App: React.FC = () => {
 
   // Helper to broadcast current user telemetry to friends immediately
   const pushMyTelemetryNow = useCallback((overridePos?: typeof livePosRef.current) => {
+    if (isAdminStealth) return;
     const client = syncClientRef.current;
     const prof = profileRef.current;
     if (!client || !roomCodeRef.current) return;
@@ -818,14 +822,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!syncClientRef.current) return;
     if (roomCode) {
-      syncClientRef.current.connect(roomCode);
+      syncClientRef.current.connect(roomCode, isAdminStealth);
     } else {
       syncClientRef.current.disconnect(false);
       setFriends([]);
       setRallyPoints([]);
       setLastServerAckAt(null);
     }
-  }, [roomCode]);
+  }, [roomCode, isAdminStealth]);
 
   // Cleanup GPS watch on unmount
   useEffect(() => {
@@ -1247,6 +1251,7 @@ export const App: React.FC = () => {
         pushMyTelemetryNow();
       }
       if (sos) {
+        setMySosActive(true);
         setSosAlertMode(true);
         if (hasNativeBackgroundGps()) {
           updateNativeBackgroundConfig({
@@ -1273,6 +1278,7 @@ export const App: React.FC = () => {
   );
 
   const handleCancelSosAlert = useCallback(() => {
+    setMySosActive(false);
     setSosAlertMode(false);
     sosRef.current = false;
     stopLoudAlertSiren();
@@ -1922,6 +1928,9 @@ export const App: React.FC = () => {
             }
             friends={friends}
             rallyPoints={rallyPoints}
+            isAdminStealth={isAdminStealth}
+            mySosActive={mySosActive}
+            onCancelMySos={handleCancelSosAlert}
             onEnableGps={forceRequestPreciseGps}
             onToggleShareGps={() =>
               handleUpdateProfile({ shareGpsWithFriends: !profile.shareGpsWithFriends })

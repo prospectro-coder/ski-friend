@@ -1,3 +1,4 @@
+import { DEFAULT_GLOBAL_ROOM } from './apiOrigin';
 import type { KrasnayaPolyanaPayload, PisteFeature, SkiSession, UserProfile } from '../types';
 
 const DB_NAME = 'ski-friend-db-v2';
@@ -71,16 +72,18 @@ export function saveUserProfile(profile: UserProfile): void {
 
 export function loadSavedRoomCode(): string {
   try {
-    return localStorage.getItem(ROOM_KEY) || '';
+    const val = localStorage.getItem(ROOM_KEY);
+    if (val === '__NONE__') return '';
+    return val || DEFAULT_GLOBAL_ROOM;
   } catch {
-    return '';
+    return DEFAULT_GLOBAL_ROOM;
   }
 }
 
 export function saveRoomCode(code: string): void {
   try {
     if (code) localStorage.setItem(ROOM_KEY, code);
-    else localStorage.removeItem(ROOM_KEY);
+    else localStorage.setItem(ROOM_KEY, '__NONE__');
   } catch {
     // ignore
   }
