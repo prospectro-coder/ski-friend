@@ -725,7 +725,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 className="ping-btn sos-btn"
                 onClick={() => onSendPing('Нужна помощь! Мои координаты на карте 🆘', true, true)}
               >
-                <ShieldAlert size={18} /> Алерт / SOS — эконом-маяк (3с / 2.5м)
+                <ShieldAlert size={18} /> Алерт / SOS — ультра-эко (15с / 5м)
               </button>
             </div>
           </div>

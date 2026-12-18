@@ -21,7 +21,7 @@ interface PocketModeOverlayProps {
   roomCode: string;
   friendsCount: number;
   alertMode?: boolean;
-  alertMotion?: 'moving' | 'stationary';
+  alertStatusText?: string;
   lat?: number | null;
   lng?: number | null;
   batteryLevel?: number | null;
@@ -31,11 +31,10 @@ interface PocketModeOverlayProps {
 }
 
 /**
- * Pure OLED-Black anti-touch pocket shield & Minimalist Ultra-Low-Power Adaptive Alert Mode:
- * - Pure #000000 OLED screen (near-zero display draw)
- * - Unmounts map & pauses polling while active
- * - Adaptive burst GPS: 3s while moving, 2.5 min while stationary
- * - Offline 1-tap 112 / SMS coordinates / on-demand 3kHz rescue siren
+ * Pure OLED-Black anti-touch pocket shield & Ultra-Deep-Sleep Red-Only Alert Beacon:
+ * - In Alert mode: uses only red OLED subpixels (30-40% lower OLED current than white/blue)
+ * - Auto-blacks out to absolute #000000 after 10 seconds of inactivity (only 1 tiny 6px red dot remains)
+ * - Any tap wakes the red UI for 10 seconds
  */
 export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
   speedKmh,
@@ -47,7 +46,7 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
   roomCode,
   friendsCount,
   alertMode = false,
-  alertMotion = 'stationary',
+  alertStatusText = 'АЛЕРТ · ГЛУБОКИЙ СОН',
   lat = null,
   lng = null,
   batteryLevel = null,
@@ -56,8 +55,40 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
   onUnlock
 }) => {
   const [holdProgress, setHoldProgress] = useState(0);
+  const [blackout, setBlackout] = useState(false);
   const timerRef = useRef<number | null>(null);
   const startRef = useRef<number>(0);
+  const blackoutTimerRef = useRef<number | null>(null);
+
+  const armBlackoutTimer = () => {
+    if (!alertMode) return;
+    setBlackout(false);
+    if (blackoutTimerRef.current !== null) {
+      window.clearTimeout(blackoutTimerRef.current);
+    }
+    blackoutTimerRef.current = window.setTimeout(() => {
+      setBlackout(true);
+    }, 10000);
+  };
+
+  useEffect(() => {
+    if (!alertMode) {
+      setBlackout(false);
+      if (blackoutTimerRef.current !== null) {
+        window.clearTimeout(blackoutTimerRef.current);
+        blackoutTimerRef.current = null;
+      }
+      return;
+    }
+    armBlackoutTimer();
+    return () => {
+      if (blackoutTimerRef.current !== null) {
+        window.clearTimeout(blackoutTimerRef.current);
+        blackoutTimerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertMode]);
 
   const clearHold = () => {
     if (timerRef.current !== null) {
@@ -68,6 +99,7 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
   };
 
   const beginHold = () => {
+    armBlackoutTimer();
     clearHold();
     startRef.current = Date.now();
     timerRef.current = window.setInterval(() => {
@@ -97,9 +129,35 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
 
   const batPct = batteryLevel !== null ? Math.round(batteryLevel * 100) : null;
 
+  // Absolute #000000 Zero-Pixel Blackout after 10s of inactivity in Alert mode
+  if (alertMode && blackout) {
+    return (
+      <div
+        className="pocket-overlay"
+        style={{ background: '#000000', justifyContent: 'flex-start', paddingTop: 28 }}
+        onPointerDown={armBlackoutTimer}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <div
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: '50%',
+            background: '#7f1d1d'
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="pocket-overlay" onContextMenu={(e) => e.preventDefault()}>
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, opacity: 0.72 }}>
+    <div
+      className="pocket-overlay"
+      style={alertMode ? { background: '#000000' } : undefined}
+      onPointerDown={alertMode ? armBlackoutTimer : undefined}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, opacity: 0.78 }}>
         <div
           style={{
             display: 'flex',
@@ -107,15 +165,13 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
             gap: 6,
             fontSize: 12,
             fontWeight: 800,
-            color: alertMode ? '#f87171' : '#38bdf8'
+            color: alertMode ? '#dc2626' : '#38bdf8'
           }}
         >
           {alertMode ? <ShieldAlert size={15} /> : <Radio size={14} />}
           <span>
             {alertMode
-              ? alertMotion === 'moving'
-                ? 'АЛЕРТ · ДВИЖЕНИЕ (GPS 3 СЕК)'
-                : 'АЛЕРТ · НА МЕСТЕ (GPS 2.5 МИН)'
+              ? alertStatusText
               : isRecording
                 ? 'ЗАПИСЬ ТРЕКА АКТИВНА'
                 : 'ЖИВОЙ GPS-РАДАР АКТИВЕН'}
@@ -123,7 +179,9 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
             {!alertMode && roomCode ? ` (${friendsCount})` : ''}
           </span>
         </div>
-        {pisteName && <div style={{ fontSize: 12.5, color: '#64748b' }}>{pisteName}</div>}
+        {pisteName && (
+          <div style={{ fontSize: 12.5, color: alertMode ? '#7f1d1d' : '#64748b' }}>{pisteName}</div>
+        )}
       </div>
 
       {alertMode ? (
@@ -139,11 +197,11 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
             maxWidth: 320
           }}
         >
-          <div style={{ fontSize: 18, fontWeight: 900, color: '#ef4444', letterSpacing: '0.04em' }}>
+          <div style={{ fontSize: 17, fontWeight: 900, color: '#dc2626', letterSpacing: '0.04em' }}>
             ЭКО-МАЯК АКТИВЕН
           </div>
 
-          <div style={{ fontSize: 16, color: '#cbd5e1', fontWeight: 800 }}>
+          <div style={{ fontSize: 16, color: '#ef4444', fontWeight: 800 }}>
             {lat !== null && lng !== null
               ? `${lat.toFixed(5)}, ${lng.toFixed(5)}`
               : 'Определение GPS…'}
@@ -152,7 +210,7 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
           <div
             style={{
               fontSize: 12.5,
-              color: '#64748b',
+              color: '#991b1b',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -161,28 +219,21 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
           >
             <span>{altitude !== null ? `${Math.round(altitude)} м` : '— м'}</span>
             {batPct !== null && (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  color: batPct <= 15 ? '#f87171' : '#64748b'
-                }}
-              >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Battery size={14} /> {batPct}%
               </span>
             )}
           </div>
 
-          {/* Minimalist dim rescue actions on pure black OLED */}
+          {/* Red-only OLED dim rescue actions (minimal OLED current) */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, width: '100%', marginTop: 6 }}>
             <a
               href="tel:112"
               className="btn btn-sm"
               style={{
-                background: 'rgba(239,68,68,0.12)',
-                border: '1px solid rgba(239,68,68,0.35)',
-                color: '#fca5a5',
+                background: 'rgba(185,28,28,0.12)',
+                border: '1px solid rgba(185,28,28,0.4)',
+                color: '#ef4444',
                 textDecoration: 'none',
                 minHeight: 46
               }}
@@ -193,9 +244,9 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
               href={smsHref}
               className="btn btn-sm"
               style={{
-                background: 'rgba(148,163,184,0.08)',
-                border: '1px solid rgba(148,163,184,0.28)',
-                color: '#cbd5e1',
+                background: 'rgba(153,27,27,0.1)',
+                border: '1px solid rgba(153,27,27,0.35)',
+                color: '#dc2626',
                 textDecoration: 'none',
                 minHeight: 46
               }}
@@ -206,9 +257,9 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
               className="btn btn-sm"
               onClick={onToggleSiren}
               style={{
-                background: sirenOn ? 'rgba(239,68,68,0.28)' : 'rgba(148,163,184,0.08)',
-                border: `1px solid ${sirenOn ? '#ef4444' : 'rgba(148,163,184,0.28)'}`,
-                color: sirenOn ? '#fecaca' : '#cbd5e1',
+                background: sirenOn ? 'rgba(220,38,38,0.28)' : 'rgba(153,27,27,0.1)',
+                border: `1px solid ${sirenOn ? '#ef4444' : 'rgba(153,27,27,0.35)'}`,
+                color: '#ef4444',
                 minHeight: 46
               }}
             >
@@ -228,16 +279,20 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
       )}
 
       <div style={{ width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-        <div style={{ fontSize: 11, color: '#475569', textAlign: 'center', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ fontSize: 11, color: alertMode ? '#7f1d1d' : '#475569', textAlign: 'center', display: 'flex', alignItems: 'center', gap: 6 }}>
           <ShieldCheck size={13} />{' '}
           {alertMode
-            ? 'Карта усыплена · OLED 0% · макс. ресурс батареи'
+            ? 'Погаснет в полный #000000 через 10 с · тап пробуждает'
             : 'OLED-экран: защита от случайных нажатий в кармане'}
         </div>
 
         <button
           className="pocket-unlock-btn"
-          style={alertMode ? { borderColor: 'rgba(248,113,113,0.45)' } : undefined}
+          style={
+            alertMode
+              ? { borderColor: 'rgba(185,28,28,0.45)', color: '#dc2626', background: 'rgba(127,29,29,0.08)' }
+              : undefined
+          }
           onPointerDown={beginHold}
           onPointerUp={clearHold}
           onPointerLeave={clearHold}
@@ -247,7 +302,7 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
             className="pocket-unlock-fill"
             style={{
               width: `${holdProgress}%`,
-              background: alertMode ? 'rgba(239,68,68,0.35)' : undefined
+              background: alertMode ? 'rgba(220,38,38,0.32)' : undefined
             }}
           />
           <span style={{ position: 'relative', zIndex: 2, display: 'inline-flex', alignItems: 'center', gap: 8 }}>

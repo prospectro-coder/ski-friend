@@ -27,6 +27,7 @@ export class FriendSyncClient {
   private pingTimer: number | null = null;
   private reconnectAttempt = 0;
   private destroyed = false;
+  private sleeping = false;
   private latestTelemetry: RiderTelemetry | null = null;
   private callbacks: SyncCallbacks;
 
@@ -39,14 +40,14 @@ export class FriendSyncClient {
   }
 
   private handleOnline = (): void => {
-    if (this.roomCode && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+    if (!this.sleeping && this.roomCode && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
       this.reconnectAttempt = 0;
       this.openSocket();
     }
   };
 
   private handleVisibility = (): void => {
-    if (document.visibilityState === 'visible' && this.roomCode) {
+    if (!this.sleeping && document.visibilityState === 'visible' && this.roomCode) {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         this.reconnectAttempt = 0;
         this.openSocket();
@@ -98,7 +99,7 @@ export class FriendSyncClient {
   }
 
   private openSocket(): void {
-    if (!this.roomCode || this.destroyed) return;
+    if (!this.roomCode || this.destroyed || this.sleeping) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -247,6 +248,35 @@ export class FriendSyncClient {
 
   clearRallyPoint(id?: string): void {
     this.rawSend({ type: 'rally_clear', id });
+  }
+
+  /**
+   * Modem Deep-Sleep Mode (for OLED Alert):
+   * Pauses 15s WebSocket keepalive & closes persistent socket so iPhone LTE modem enters RRC Idle.
+   * Restores persistent socket cleanly when waking up.
+   */
+  setSleepMode(sleep: boolean): void {
+    if (this.sleeping === sleep) return;
+    this.sleeping = sleep;
+    if (sleep) {
+      this.stopKeepAlive();
+      if (this.reconnectTimer !== null) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      if (this.ws) {
+        try {
+          this.ws.onclose = null;
+          this.ws.close();
+        } catch {
+          // ignore
+        }
+        this.ws = null;
+      }
+    } else if (this.roomCode && !this.destroyed) {
+      this.reconnectAttempt = 0;
+      this.openSocket();
+    }
   }
 
   leaveRoom(): void {

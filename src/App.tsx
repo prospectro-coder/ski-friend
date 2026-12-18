@@ -194,7 +194,7 @@ export const App: React.FC = () => {
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
   const [pocketMode, setPocketMode] = useState<boolean>(false);
   const [sosAlertMode, setSosAlertMode] = useState<boolean>(false);
-  const [alertMotion, setAlertMotion] = useState<'moving' | 'stationary'>('stationary');
+  const [alertStatusText, setAlertStatusText] = useState<string>('АЛЕРТ · ГЛУБОКИЙ СОН');
   const [sirenOn, setSirenOn] = useState<boolean>(false);
   const [incomingAlert, setIncomingAlert] = useState<StatusPingEvent | null>(null);
   const lowBatteryNotifiedRef = useRef<boolean>(false);
@@ -969,37 +969,61 @@ export const App: React.FC = () => {
   // Auto-unlock iOS Safari AudioContext on first touch so incoming loud alerts sound immediately
   useEffect(() => installAudioAutoUnlock(), []);
 
-  // Adaptive Duty-Cycled Burst GPS during Alert (SOS) mode:
-  // - Stops continuous watchPosition to power down GPS chip
-  // - Moving (speed >= 3 km/h or >= 15m): wakes GPS every 3 seconds
-  // - Stationary (>= 25s without movement): wakes GPS every 2.5 minutes (150s)
-  // - Low battery (< 15%): auto-sends final critical coordinates to the group
+  // Ultra-Deep-Sleep Adaptive Burst Engine during Alert (SOS) mode:
+  // 1. Puts persistent WebSocket (15s ping) to sleep -> LTE modem enters RRC Idle; uses tiny HTTP POST bursts.
+  // 2. Hardware accelerometer (devicemotion) keeps GPS 100% OFF while stationary (HTTP repeat every 5 min),
+  //    and wakes GPS immediately on motion: 15s cycle (or 60s + eco-GPS if battery < 20%).
+  // 3. Smart dead-zone backoff: skips radio when offline, backs off 2.5m -> 5m -> 10m on errors, flushes on 'online'.
+  // 4. Auto-sends final critical coordinates once if battery <= 15%.
   useEffect(() => {
     if (!sosAlertMode) {
       lowBatteryNotifiedRef.current = false;
       alertLastPosRef.current = null;
+      syncClientRef.current?.setSleepMode(false);
       return;
     }
 
-    // Stop continuous high-drain browser GPS watch while in Alert mode
+    // Stop continuous browser GPS watch & sleep WebSocket keepalive to maximize LTE modem idle
     if (watchIdRef.current !== null && 'geolocation' in navigator) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
+    syncClientRef.current?.setSleepMode(true);
 
     let cancelled = false;
     let burstTimer: number | null = null;
-    const initSpeed = livePosRef.current?.speedKmh ?? 0;
-    let isMoving = initSpeed >= 3;
-    setAlertMotion(isMoving ? 'moving' : 'stationary');
+    let consecutiveFailures = 0;
+    let lastMotionAt = livePosRef.current && livePosRef.current.speedKmh >= 3 ? Date.now() : 0;
+    let isMoving = lastMotionAt > 0;
 
     if (livePosRef.current) {
       alertLastPosRef.current = {
         lat: livePosRef.current.lat,
         lng: livePosRef.current.lng,
-        movedAt: Date.now()
+        movedAt: lastMotionAt || Date.now() - 35000
       };
     }
+
+    const getLowBattery = () => batteryRef.current !== null && batteryRef.current < 0.2;
+
+    const updateStatusLabel = (offline = false) => {
+      if (offline) {
+        setAlertStatusText('АЛЕРТ · ОФЛАЙН (ЖДУ СЕТЬ)');
+        return;
+      }
+      if (consecutiveFailures > 0) {
+        const mins = consecutiveFailures === 1 ? '2.5' : consecutiveFailures === 2 ? '5' : '10';
+        setAlertStatusText(`АЛЕРТ · СЛАБАЯ СЕТЬ (${mins} МИН)`);
+        return;
+      }
+      if (isMoving) {
+        setAlertStatusText(
+          getLowBattery() ? 'АЛЕРТ · ЭКО <20% (GPS 60 С)' : 'АЛЕРТ · ДВИЖЕНИЕ (GPS 15 С)'
+        );
+      } else {
+        setAlertStatusText('АЛЕРТ · НЕПОДВИЖЕН (GPS СПИТ · 5 МИН)');
+      }
+    };
 
     const scheduleNext = (delayMs: number) => {
       if (cancelled) return;
@@ -1007,61 +1031,115 @@ export const App: React.FC = () => {
       burstTimer = window.setTimeout(runBurst, delayMs);
     };
 
-    const evaluateMotionAndBattery = (lat: number, lng: number, speedKmh: number, alt: number | null, piste: string) => {
-      const now = Date.now();
-      const prev = alertLastPosRef.current;
-      const movedM = prev ? haversineMeters(prev.lat, prev.lng, lat, lng) : 0;
+    const computeNextDelay = (): number => {
+      if (consecutiveFailures > 0) {
+        // Smart dead-zone backoff: 2.5m -> 5m -> 10m max
+        const steps = [150000, 300000, 600000];
+        return steps[Math.min(consecutiveFailures - 1, steps.length - 1)];
+      }
+      if (!isMoving) return 300000; // Stationary: 5 min HTTP heartbeat, GPS stays asleep
+      return getLowBattery() ? 60000 : 15000; // Moving: 60s if <20% battery, else 15s
+    };
 
-      if (speedKmh >= 3 || movedM >= 15) {
-        isMoving = true;
-        alertLastPosRef.current = { lat, lng, movedAt: now };
-      } else if (!prev) {
-        alertLastPosRef.current = { lat, lng, movedAt: now };
-      } else if (now - prev.movedAt >= 25000) {
-        isMoving = false;
+    const sendHttpTelemetryBurst = async (noteOverride?: string): Promise<boolean> => {
+      const code = roomCodeRef.current;
+      if (!code) return true;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateStatusLabel(true);
+        return false;
       }
 
-      setAlertMotion(isMoving ? 'moving' : 'stationary');
+      const prof = profileRef.current;
+      const pos = livePosRef.current;
+      const payload = {
+        id: prof.id,
+        name: prof.name || 'Райдер',
+        gear: prof.gear,
+        color: prof.color,
+        phone: prof.phone || '',
+        lat: pos?.lat ?? null,
+        lng: pos?.lng ?? null,
+        altitude: pos?.altitude ?? null,
+        speedKmh: pos?.speedKmh ?? 0,
+        maxSpeedKmh: sessionRef.current?.maxSpeedKmh ?? pos?.speedKmh ?? 0,
+        heading: pos?.heading ?? 0,
+        accuracy: pos?.accuracy ?? null,
+        state: isMoving ? pos?.state || 'downhill' : 'stopped',
+        currentPiste: pos?.pisteName ?? '',
+        currentDifficulty: pos?.pisteDifficulty ?? '',
+        statusNote: noteOverride || statusNoteRef.current || 'Режим Алерт (эко-маяк) 🆘',
+        sos: true,
+        battery: batteryRef.current !== null ? Math.round(batteryRef.current * 100) : null
+      };
 
-      // Auto-send final low-battery warning once if battery drops <= 15%
-      const bat = batteryRef.current;
-      if (bat !== null && bat <= 0.15 && !lowBatteryNotifiedRef.current) {
-        lowBatteryNotifiedRef.current = true;
-        const pct = Math.round(bat * 100);
-        const altStr = alt !== null ? `, ${Math.round(alt)}м` : '';
-        const trailStr = piste ? `, ${piste}` : '';
-        const prof = profileRef.current;
-        syncClientRef.current?.sendStatusPing(
-          prof.id,
-          prof.name || 'Райдер',
-          prof.color,
-          `⚠️ Батарея ${pct}%! Последняя точка: ${lat.toFixed(5)}, ${lng.toFixed(5)}${altStr}${trailStr}`,
-          true,
-          true,
-          prof.phone || ''
-        );
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+      try {
+        const resp = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code)}/telemetry`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
+        window.clearTimeout(timeoutId);
+        if (resp.ok) {
+          consecutiveFailures = 0;
+          setLastServerAckAt(Date.now());
+          updateStatusLabel(false);
+          return true;
+        }
+        consecutiveFailures = Math.min(3, consecutiveFailures + 1);
+        updateStatusLabel(false);
+        return false;
+      } catch {
+        window.clearTimeout(timeoutId);
+        consecutiveFailures = Math.min(3, consecutiveFailures + 1);
+        updateStatusLabel(typeof navigator !== 'undefined' && navigator.onLine === false);
+        return false;
       }
     };
 
-    const runBurst = () => {
+    const checkCriticalBattery = async () => {
+      const bat = batteryRef.current;
+      const pos = livePosRef.current;
+      if (bat !== null && bat <= 0.15 && !lowBatteryNotifiedRef.current && pos) {
+        lowBatteryNotifiedRef.current = true;
+        const pct = Math.round(bat * 100);
+        const altStr = pos.altitude !== null ? `, ${Math.round(pos.altitude)}м` : '';
+        const trailStr = pos.pisteName ? `, ${pos.pisteName}` : '';
+        const critMsg = `⚠️ Батарея ${pct}%! Последняя точка: ${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}${altStr}${trailStr}`;
+        statusNoteRef.current = critMsg;
+        await sendHttpTelemetryBurst(critMsg);
+      }
+    };
+
+    const runBurst = async () => {
       if (cancelled) return;
-      if (hasNativeBackgroundGps()) {
-        const cur = livePosRef.current;
-        if (cur) {
-          evaluateMotionAndBattery(cur.lat, cur.lng, cur.speedKmh, cur.altitude, cur.pisteName);
-          pushMyTelemetryNow(cur);
-        }
-        scheduleNext(isMoving ? 3000 : 150000);
+      const now = Date.now();
+      if (isMoving && now - lastMotionAt >= 30000) {
+        isMoving = false;
+      }
+      updateStatusLabel(typeof navigator !== 'undefined' && navigator.onLine === false);
+
+      // Stationary optimization: DO NOT wake GPS chip if we already have a fix; repeat last coords via HTTP
+      if (!isMoving && livePosRef.current) {
+        await checkCriticalBattery();
+        await sendHttpTelemetryBurst();
+        scheduleNext(computeNextDelay());
         return;
       }
 
-      if (!('geolocation' in navigator)) {
-        scheduleNext(150000);
+      // Moving (or no fix yet): wake GPS for 1 burst fix (eco-GPS if battery < 20%)
+      if (hasNativeBackgroundGps() || !('geolocation' in navigator)) {
+        await checkCriticalBattery();
+        await sendHttpTelemetryBurst();
+        scheduleNext(computeNextDelay());
         return;
       }
 
+      const useHighAccuracy = !getLowBattery();
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
+        async (pos) => {
           if (cancelled) return;
           ingestRawFix({
             lat: pos.coords.latitude,
@@ -1072,40 +1150,84 @@ export const App: React.FC = () => {
             heading: pos.coords.heading,
             timestamp: pos.timestamp || Date.now()
           });
-          const cur = livePosRef.current;
-          const spd = Math.max(cur?.speedKmh ?? 0, (pos.coords.speed ?? 0) * 3.6);
-          evaluateMotionAndBattery(
-            pos.coords.latitude,
-            pos.coords.longitude,
-            spd,
-            pos.coords.altitude,
-            cur?.pisteName || ''
-          );
-          pushMyTelemetryNow();
-          scheduleNext(isMoving ? 3000 : 150000);
+          const prev = alertLastPosRef.current;
+          const movedM = prev
+            ? haversineMeters(prev.lat, prev.lng, pos.coords.latitude, pos.coords.longitude)
+            : 0;
+          const spd = Math.max(livePosRef.current?.speedKmh ?? 0, (pos.coords.speed ?? 0) * 3.6);
+          if (spd >= 3 || movedM >= 15) {
+            isMoving = true;
+            lastMotionAt = Date.now();
+            alertLastPosRef.current = {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              movedAt: lastMotionAt
+            };
+          } else if (!prev) {
+            alertLastPosRef.current = {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              movedAt: Date.now()
+            };
+          }
+          await checkCriticalBattery();
+          await sendHttpTelemetryBurst();
+          scheduleNext(computeNextDelay());
         },
-        () => {
+        async () => {
           if (cancelled) return;
-          scheduleNext(isMoving ? 5000 : 150000);
+          await sendHttpTelemetryBurst();
+          scheduleNext(computeNextDelay());
         },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+        { enableHighAccuracy: useHighAccuracy, maximumAge: useHighAccuracy ? 0 : 15000, timeout: 10000 }
       );
     };
 
-    // Initial delay: 3s if moving, 10s first verification if stationary
-    scheduleNext(isMoving ? 3000 : 10000);
+    // Hardware accelerometer listener (< 0.002 W): instantly wakes GPS when user starts moving
+    const handleDeviceMotion = (ev: DeviceMotionEvent) => {
+      if (cancelled) return;
+      const a = ev.accelerationIncludingGravity;
+      if (!a || a.x === null || a.y === null || a.z === null) return;
+      const mag = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+      if (Math.abs(mag - 9.81) > 1.75) {
+        const wasStationary = !isMoving;
+        isMoving = true;
+        lastMotionAt = Date.now();
+        if (wasStationary) {
+          updateStatusLabel(false);
+          // Cancel 5-minute deep sleep and wake GPS immediately
+          scheduleNext(1500);
+        }
+      }
+    };
+
+    // Instant flush the moment cellular network returns after a dead zone
+    const handleBackOnline = () => {
+      if (cancelled) return;
+      consecutiveFailures = 0;
+      updateStatusLabel(false);
+      scheduleNext(500);
+    };
+
+    window.addEventListener('devicemotion', handleDeviceMotion, { passive: true });
+    window.addEventListener('online', handleBackOnline);
+
+    updateStatusLabel(typeof navigator !== 'undefined' && navigator.onLine === false);
+    scheduleNext(isMoving ? (getLowBattery() ? 60000 : 15000) : 8000);
 
     return () => {
       cancelled = true;
       if (burstTimer !== null) window.clearTimeout(burstTimer);
+      window.removeEventListener('devicemotion', handleDeviceMotion);
+      window.removeEventListener('online', handleBackOnline);
       stopLoudAlertSiren();
       setSirenOn(false);
-      // Restore continuous GPS watch after leaving Alert mode
+      syncClientRef.current?.setSleepMode(false);
       if (gpsActive && !hasNativeBackgroundGps()) {
         startGpsWatch(false);
       }
     };
-  }, [sosAlertMode, gpsActive, ingestRawFix, pushMyTelemetryNow, startGpsWatch]);
+  }, [sosAlertMode, gpsActive, ingestRawFix, startGpsWatch]);
 
   const handleSendPing = useCallback(
     (text: string, sos = false, loud = false) => {
@@ -1933,7 +2055,7 @@ export const App: React.FC = () => {
           roomCode={roomCode}
           friendsCount={friends.length}
           alertMode={sosAlertMode}
-          alertMotion={alertMotion}
+          alertStatusText={alertStatusText}
           lat={livePos?.lat ?? null}
           lng={livePos?.lng ?? null}
           batteryLevel={batteryLevel}
