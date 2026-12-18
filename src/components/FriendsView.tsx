@@ -132,15 +132,18 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   }, [showQr, shareUrl]);
 
   const sortedFriends = useMemo(() => {
-    return [...friends].sort((a, b) => {
-      if (a.sos !== b.sos) return a.sos ? -1 : 1;
-      if (myPosition && a.lat !== null && a.lng !== null && b.lat !== null && b.lng !== null) {
-        const da = haversineMeters(myPosition.lat, myPosition.lng, a.lat, a.lng);
-        const db = haversineMeters(myPosition.lat, myPosition.lng, b.lat, b.lng);
-        return da - db;
-      }
-      return b.updatedAt - a.updatedAt;
-    });
+    // Show all users who have GPS enabled (lat & lng present)
+    return friends
+      .filter((f) => f.lat !== null && f.lng !== null)
+      .sort((a, b) => {
+        if (a.sos !== b.sos) return a.sos ? -1 : 1;
+        if (myPosition && a.lat !== null && a.lng !== null && b.lat !== null && b.lng !== null) {
+          const da = haversineMeters(myPosition.lat, myPosition.lng, a.lat, a.lng);
+          const db = haversineMeters(myPosition.lat, myPosition.lng, b.lat, b.lng);
+          return da - db;
+        }
+        return b.updatedAt - a.updatedAt;
+      });
   }, [friends, myPosition]);
 
   const handleShare = async () => {
@@ -182,14 +185,21 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       <div className="panel-inner">
         <div className="panel-header">
           <div>
-            <h1 className="panel-title">Друзья и GPS-радар</h1>
-            <p className="panel-sub">Живая геопозиция в обе стороны — видишь друзей, и они видят тебя</p>
+            <h1 className="panel-title">Пользователи и GPS-радар</h1>
+            <p className="panel-sub">Все пользователи с включённым GPS видят друг друга на карте</p>
           </div>
-          {roomCode && (
-            <button className="btn btn-ghost btn-sm" onClick={onLeaveRoom} title="Выйти из группы">
-              <LogOut size={16} />
-            </button>
-          )}
+          <span
+            className="chip"
+            style={{
+              background:
+                syncStatus === 'connected' ? 'rgba(34,197,94,0.16)' : 'rgba(245,158,11,0.18)',
+              borderColor:
+                syncStatus === 'connected' ? 'rgba(34,197,94,0.45)' : 'rgba(245,158,11,0.45)'
+            }}
+          >
+            <span className={`status-dot ${syncStatus === 'connected' ? 'live' : 'warn'}`} />
+            {syncStatus === 'connected' ? 'Онлайн' : 'Связь…'}
+          </span>
         </div>
 
         {/* Own Live GPS Visibility Card */}
@@ -303,16 +313,14 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             }}
           >
             {isVisibleToFriends
-              ? `✅ Друзья в группе ${roomCode} видят тебя на карте${
+              ? `✅ Тебя видят все пользователи на карте${
                   lastServerAckAt ? ` (сигнал: ${formatRelativeTimeRu(lastServerAckAt, nowTick)})` : ''
                 }`
               : !gpsActive
-                ? 'Нажми «Включить GPS», чтобы твоя точка появилась на карте у друзей'
-                : !roomCode
-                  ? 'GPS работает. Создай группу дня ниже или введи код друга — и вы сразу увидите друг друга.'
-                  : !profile.shareGpsWithFriends
-                    ? 'Передача твоей геопозиции на паузе (переключатель справа)'
-                    : 'Подключение к серверу группы…'}
+                ? 'Нажми «Включить GPS», чтобы видеть всех пользователей и появиться на карте'
+                : !profile.shareGpsWithFriends
+                  ? 'Передача твоей геопозиции на паузе (переключатель справа)'
+                  : 'Подключение к серверу…'}
           </div>
 
           {gpsError && (
@@ -320,174 +328,31 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           )}
         </div>
 
-        {/* Zero-Config Day Group Card */}
-        {!roomCode ? (
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="card-title-row" style={{ marginBottom: 0 }}>
-              <h2 className="card-title">
-                <Users size={18} color="var(--accent)" /> Группа дня (без регистрации)
-              </h2>
-            </div>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-              Создай группу в 1 тап и отправь ссылку друзьям в Telegram или WhatsApp. Как только друг откроет ссылку и нажмёт «Включить GPS», вы мгновенно увидите друг друга на карте трасс.
-            </p>
-            <button className="btn btn-primary btn-full" onClick={onCreateRoom}>
-              <UserPlus size={19} /> Создать группу и включить GPS
-            </button>
-
-            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-              <input
-                className="field-input"
-                placeholder="Код группы друга (напр. KP-482)"
-                value={joinInput}
-                onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && joinInput.trim()) {
-                    onJoinRoom(joinInput.trim());
-                    setJoinInput('');
-                  }
-                }}
-              />
-              <button
-                className="btn btn-ghost"
-                disabled={!joinInput.trim()}
-                onClick={() => {
-                  if (joinInput.trim()) {
-                    onJoinRoom(joinInput.trim());
-                    setJoinInput('');
-                  }
-                }}
-              >
-                Войти
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="card-title-row" style={{ marginBottom: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Radio
-                  size={18}
-                  color={syncStatus === 'connected' ? 'var(--green)' : 'var(--amber)'}
-                />
-                <div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 700 }}>
-                    КОД ГРУППЫ ДНЯ
-                  </div>
-                  <div className="tabular" style={{ fontSize: 24, fontWeight: 900, letterSpacing: '0.06em' }}>
-                    {roomCode}
-                  </div>
-                </div>
-              </div>
-              <span
-                className="chip"
-                style={{
-                  background:
-                    syncStatus === 'connected'
-                      ? 'rgba(34,197,94,0.16)'
-                      : 'rgba(245,158,11,0.18)',
-                  borderColor:
-                    syncStatus === 'connected' ? 'rgba(34,197,94,0.45)' : 'rgba(245,158,11,0.45)'
-                }}
-              >
-                <span className={`status-dot ${syncStatus === 'connected' ? 'live' : 'warn'}`} />
-                {syncStatus === 'connected'
-                  ? 'Онлайн'
-                  : syncStatus === 'reconnecting'
-                    ? 'Переподкл…'
-                    : 'Связь…'}
-              </span>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: 8 }}>
-              <button className="btn btn-primary" onClick={handleShare}>
-                <Share2 size={17} /> Позвать друзей
-              </button>
-              <button className="btn btn-ghost" onClick={handleCopyCode} title="Скопировать ссылку">
-                <Copy size={17} /> {copied ? 'OK!' : ''}
-              </button>
-              <button
-                className="btn btn-ghost"
-                onClick={() => setShowQr((v) => !v)}
-                title="QR-код для подъёмника"
-              >
-                <QrCode size={18} />
-              </button>
-            </div>
-
-            {!confirmLeave ? (
-              <button
-                className="btn btn-ghost btn-full"
-                style={{
-                  color: '#f87171',
-                  borderColor: 'rgba(248,113,113,0.32)',
-                  background: 'rgba(239,68,68,0.08)'
-                }}
-                onClick={() => setConfirmLeave(true)}
-              >
-                <LogOut size={16} /> Выйти из группы
-              </button>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <button
-                  className="btn"
-                  style={{ background: '#dc2626', color: '#fff', fontWeight: 800 }}
-                  onClick={() => {
-                    setConfirmLeave(false);
-                    onLeaveRoom();
-                  }}
-                >
-                  <LogOut size={15} /> Да, выйти
-                </button>
-                <button className="btn btn-ghost" onClick={() => setConfirmLeave(false)}>
-                  Отмена
-                </button>
-              </div>
-            )}
-
-            {showQr && qrDataUrl && (
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: 14,
-                  borderRadius: 16,
-                  background: '#ffffff',
-                  color: '#071321'
-                }}
-              >
-                <img src={qrDataUrl} alt="QR-код группы" style={{ width: 200, height: 200 }} />
-                <div style={{ fontSize: 12, fontWeight: 700, textAlign: 'center' }}>
-                  Друг наводит камеру iPhone → открывает Safari → вы сразу на одной карте
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Live Friends Roster */}
-        {roomCode && (
-          <div className="card">
-            <div className="card-title-row">
-              <h2 className="card-title">
-                <Compass size={18} color="var(--accent)" /> Друзья в группе ({sortedFriends.length})
-              </h2>
+        {/* Live Users Roster (all users with GPS enabled — no groups needed) */}
+        <div className="card">
+          <div className="card-title-row">
+            <h2 className="card-title">
+              <Compass size={18} color="var(--accent)" /> Пользователи с GPS ({sortedFriends.length})
+            </h2>
+            <div style={{ display: 'flex', gap: 6 }}>
               {sortedFriends.length > 0 && (
                 <button className="btn btn-ghost btn-sm" onClick={onFitAllFriends}>
                   <Maximize2 size={14} /> Все на карте
                 </button>
               )}
+              <button className="btn btn-ghost btn-sm" onClick={handleShare} title="Поделиться ссылкой">
+                <Share2 size={14} />
+              </button>
             </div>
+          </div>
 
-            {sortedFriends.length === 0 ? (
-              <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                Ждём подключения друзей по коду <b>{roomCode}</b>. Нажми «Позвать друзей» выше и отправь ссылку — как только друг зайдёт, его живая геопозиция, высота, скорость и трасса сразу появятся здесь и на карте.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {sortedFriends.map((f) => {
+          {sortedFriends.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+              Пока никто из других пользователей не включил GPS. Как только кто-то откроет приложение и включит GPS, он сразу появится здесь и на карте.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {sortedFriends.map((f) => {
                   const dist =
                     myPosition && f.lat !== null && f.lng !== null
                       ? haversineMeters(myPosition.lat, myPosition.lng, f.lat, f.lng)
@@ -692,7 +557,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </div>
             )}
           </div>
-        )}
 
         {/* Loud Group Alert (Sound + Vibration + Call button for everyone in room) */}
         {roomCode && (
