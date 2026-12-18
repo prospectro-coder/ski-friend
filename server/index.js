@@ -58,8 +58,9 @@ function generateRoomCode() {
   return rooms.has(code) ? `${prefix}-${crypto.randomInt(1000, 9999)}` : code;
 }
 
-function getOrCreateRoom(code) {
-  const clean = sanitizeRoomCode(code) || generateRoomCode();
+function getOrCreateRoom(_code) {
+  // Unified global room so all phones and invisible desktop admin always see each other immediately
+  const clean = 'SKI-ALL';
   let room = rooms.get(clean);
   if (!room) {
     room = {
@@ -534,15 +535,9 @@ wss.on('connection', (ws, req) => {
     room.clients.delete(ws);
     if (ws.riderId && room.riders.has(ws.riderId)) {
       const r = room.riders.get(ws.riderId);
-      if (r.lat === null && r.lng === null) {
-        // Remove ghost riders that disconnected without ever sharing GPS
-        room.riders.delete(ws.riderId);
-        broadcastRoom(room, serializeRoom(room));
-      } else {
-        r.online = false;
-        room.riders.set(ws.riderId, r);
-        broadcastRoom(room, { type: 'rider_update', rider: r, serverTime: Date.now() });
-      }
+      r.online = false;
+      room.riders.set(ws.riderId, r);
+      broadcastRoom(room, { type: 'rider_update', rider: r, serverTime: Date.now() });
     }
   });
 });

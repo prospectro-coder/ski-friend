@@ -71,19 +71,13 @@ export function saveUserProfile(profile: UserProfile): void {
 }
 
 export function loadSavedRoomCode(): string {
-  try {
-    const val = localStorage.getItem(ROOM_KEY);
-    if (val === '__NONE__') return '';
-    return val || DEFAULT_GLOBAL_ROOM;
-  } catch {
-    return DEFAULT_GLOBAL_ROOM;
-  }
+  // Single unified global room for all users (overrides any stale random room codes)
+  return DEFAULT_GLOBAL_ROOM;
 }
 
-export function saveRoomCode(code: string): void {
+export function saveRoomCode(_code: string): void {
   try {
-    if (code) localStorage.setItem(ROOM_KEY, code);
-    else localStorage.setItem(ROOM_KEY, '__NONE__');
+    localStorage.setItem(ROOM_KEY, DEFAULT_GLOBAL_ROOM);
   } catch {
     // ignore
   }
