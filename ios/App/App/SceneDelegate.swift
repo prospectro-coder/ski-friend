@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import MediaPlayer
 import CoreLocation
 import Capacitor
 
@@ -13,7 +14,9 @@ public class BackgroundGpsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "updateConfig", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "drainBufferedLocations", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "drainBufferedLocations", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "enterFriendsHardwareMode", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "exitFriendsHardwareMode", returnType: CAPPluginReturnPromise)
     ]
 
     private let locationManager = CLLocationManager()
@@ -31,6 +34,9 @@ public class BackgroundGpsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
 
     private var lastHttpSentAt: TimeInterval = 0
     private var bufferedLocations: [[String: Any]] = []
+    private var savedBrightness: CGFloat? = nil
+    private var savedVolume: Float? = nil
+    private var volumeView: MPVolumeView? = nil
 
     public override func load() {
         locationManager.delegate = self
@@ -47,7 +53,69 @@ public class BackgroundGpsPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
             } catch {
                 // ignore
             }
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(self.restoreHardwareOnResign),
+                name: UIApplication.willResignActiveNotification,
+                object: nil
+            )
         }
+    }
+
+    private func setSystemVolume(_ value: Float) {
+        let clamped = max(0.0, min(1.0, value))
+        if self.volumeView == nil {
+            let vv = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+            vv.alpha = 0.01
+            if let win = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap({ $0.windows })
+                .first(where: { $0.isKeyWindow }) {
+                win.addSubview(vv)
+            }
+            self.volumeView = vv
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            if let slider = self.volumeView?.subviews.first(where: { $0 is UISlider }) as? UISlider {
+                slider.value = clamped
+            }
+        }
+    }
+
+    @objc private func restoreHardwareOnResign() {
+        restoreFriendsHardware()
+    }
+
+    private func restoreFriendsHardware() {
+        DispatchQueue.main.async {
+            if let b = self.savedBrightness {
+                UIScreen.main.brightness = b
+                self.savedBrightness = nil
+            }
+            if let v = self.savedVolume {
+                self.setSystemVolume(v)
+                self.savedVolume = nil
+            }
+        }
+    }
+
+    @objc func enterFriendsHardwareMode(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if self.savedBrightness == nil {
+                self.savedBrightness = UIScreen.main.brightness
+            }
+            if self.savedVolume == nil {
+                self.savedVolume = AVAudioSession.sharedInstance().outputVolume
+            }
+            UIScreen.main.brightness = 0.05
+            self.setSystemVolume(1.0)
+            call.resolve(["ok": true])
+        }
+    }
+
+    @objc func exitFriendsHardwareMode(_ call: CAPPluginCall) {
+        restoreFriendsHardware()
+        call.resolve(["ok": true])
     }
 
     private func applyConfig(from call: CAPPluginCall) {

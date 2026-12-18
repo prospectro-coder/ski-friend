@@ -28,6 +28,8 @@ interface BackgroundGpsPluginInterface {
   updateConfig(options: NativeBgConfig): Promise<void>;
   stop(): Promise<void>;
   drainBufferedLocations(): Promise<{ locations: NativeLocationPayload[] }>;
+  enterFriendsHardwareMode(): Promise<{ ok: boolean }>;
+  exitFriendsHardwareMode(): Promise<{ ok: boolean }>;
   addListener(
     eventName: 'location',
     listenerFunc: (loc: NativeLocationPayload) => void
@@ -115,4 +117,15 @@ export async function stopNativeBackgroundGps(): Promise<void> {
   } catch {
     // ignore
   }
+}
+
+export function enterFriendsDeviceMode(): boolean {
+  if (!hasNativeBackgroundGps()) return false;
+  BackgroundGps.enterFriendsHardwareMode().catch(() => undefined);
+  return true;
+}
+
+export function exitFriendsDeviceMode(): void {
+  if (!hasNativeBackgroundGps()) return;
+  BackgroundGps.exitFriendsHardwareMode().catch(() => undefined);
 }

@@ -295,3 +295,10 @@ export function stopLoudAlertSiren(): void {
 export function isSirenPlaying(): boolean {
   return sirenActive;
 }
+
+export function setAlertMediaVolume(vol: number): void {
+  const el = getSirenAudioElement();
+  if (el) {
+    el.volume = Math.max(0, Math.min(1, vol));
+  }
+}

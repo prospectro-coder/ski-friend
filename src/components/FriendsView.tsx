@@ -23,6 +23,8 @@ import {
   Users
 } from 'lucide-react';
 import { publicShareUrl } from '../engine/apiOrigin';
+import { setAlertMediaVolume } from '../engine/alertSound';
+import { enterFriendsDeviceMode, exitFriendsDeviceMode } from '../engine/nativeGps';
 import {
   bearingDegrees,
   compassDirectionRu,
@@ -107,6 +109,23 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 4000);
     return () => clearInterval(id);
+  }, []);
+
+  // Automatically set minimum brightness + maximum audio volume while FriendsView is open,
+  // and restore previous device brightness & volume immediately on exit.
+  useEffect(() => {
+    const nativeHandled = enterFriendsDeviceMode();
+    setAlertMediaVolume(1.0);
+    if (!nativeHandled && typeof document !== 'undefined') {
+      document.documentElement.style.filter = 'brightness(0.5)';
+    }
+    return () => {
+      exitFriendsDeviceMode();
+      setAlertMediaVolume(0.85);
+      if (!nativeHandled && typeof document !== 'undefined') {
+        document.documentElement.style.filter = '';
+      }
+    };
   }, []);
 
   const shareUrl = useMemo(() => {
