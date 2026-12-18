@@ -1,0 +1,27 @@
+name: Build SkiFriend IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: |
+          npm ci
+          npm run build
+          npx cap sync ios
+      - run: |
+          xcodebuild clean build -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/App.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../../SkiFriend.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkiFriend-iOS-IPA
+          path: SkiFriend.ipa
