@@ -179,15 +179,17 @@ export function renderIosInstallHtml(origin) {
 </html>`;
 }
 
-export function serveIpaFile(res) {
+export function serveIpaFile(req, res) {
   const ipa = getIpaInfo();
   if (!ipa.exists) {
     res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(
-      JSON.stringify({
-        error: 'SkiFriend.ipa not uploaded yet',
-        hint: 'Run GitHub Actions workflow (.github/workflows/build-ios-ipa.yml) or scripts/build-ipa.sh to publish SkiFriend.ipa'
-      })
+      req.method === 'HEAD'
+        ? undefined
+        : JSON.stringify({
+            error: 'SkiFriend.ipa not uploaded yet',
+            hint: 'Run GitHub Actions workflow (.github/workflows/build-ios-ipa.yml) or scripts/build-ipa.sh to publish SkiFriend.ipa'
+          })
     );
     return;
   }
@@ -197,5 +199,9 @@ export function serveIpaFile(res) {
     'Content-Disposition': `attachment; filename="${IPA_FILENAME}"`,
     'Cache-Control': 'no-cache'
   });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
   fs.createReadStream(ipa.path).pipe(res);
 }

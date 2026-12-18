@@ -280,8 +280,8 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, buildSideStoreSourceJson(getPublicOrigin(req)), 'no-cache');
     }
 
-    if (url.pathname === `/sidestore/${IPA_FILENAME}` && req.method === 'GET') {
-      return serveIpaFile(res);
+    if (url.pathname === `/sidestore/${IPA_FILENAME}` && (req.method === 'GET' || req.method === 'HEAD')) {
+      return serveIpaFile(req, res);
     }
 
     if ((url.pathname === '/ios' || url.pathname === '/ios/') && req.method === 'GET') {
