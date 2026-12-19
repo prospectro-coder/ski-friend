@@ -299,29 +299,40 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
             : 'OLED-экран: защита от случайных нажатий в кармане'}
         </div>
 
-        <button
-          className="pocket-unlock-btn"
-          style={
-            alertMode
-              ? { borderColor: 'rgba(185,28,28,0.45)', color: '#dc2626', background: 'rgba(127,29,29,0.08)' }
-              : undefined
-          }
-          onPointerDown={beginHold}
-          onPointerUp={clearHold}
-          onPointerLeave={clearHold}
-          onPointerCancel={clearHold}
-        >
-          <div
-            className="pocket-unlock-fill"
+        {alertMode ? (
+          <button
+            className="btn btn-full"
             style={{
-              width: `${holdProgress}%`,
-              background: alertMode ? 'rgba(220,38,38,0.32)' : undefined
+              background: '#22c55e',
+              color: '#052e16',
+              fontWeight: 900,
+              fontSize: 16,
+              minHeight: 54,
+              borderRadius: 16
             }}
-          />
-          <span style={{ position: 'relative', zIndex: 2, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <Lock size={17} /> {alertMode ? 'Удерживай 1 сек — отключить Алерт' : 'Удерживай 1 сек для выхода'}
-          </span>
-        </button>
+            onClick={(e) => {
+              e.stopPropagation();
+              onUnlock();
+            }}
+          >
+            <Lock size={18} /> Отключить SOS
+          </button>
+        ) : (
+          <button
+            className="pocket-unlock-btn"
+            style={{ touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' }}
+            onPointerDown={beginHold}
+            onPointerUp={clearHold}
+            onPointerLeave={clearHold}
+            onPointerCancel={clearHold}
+            onClick={onUnlock}
+          >
+            <div className="pocket-unlock-fill" style={{ width: `${holdProgress}%` }} />
+            <span style={{ position: 'relative', zIndex: 2, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Lock size={17} /> Нажми для выхода
+            </span>
+          </button>
+        )}
       </div>
     </div>
   );

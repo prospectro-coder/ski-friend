@@ -297,12 +297,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Background Native iOS HTTP Telemetry Relay (used while iPhone screen is locked)
+    // Background Native iOS & Alert HTTP Telemetry Relay
     const bgMatch = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9-]+)\/telemetry$/);
     if (bgMatch && req.method === 'POST') {
       const code = sanitizeRoomCode(bgMatch[1]);
       const body = await readJsonBody(req);
-      const r = body?.rider;
+      const r = body?.rider || body;
       if (!code || !r || typeof r.id !== 'string' || !r.id) {
         return sendJson(req, res, 400, { error: 'Invalid rider payload' });
       }
@@ -310,6 +310,23 @@ const server = http.createServer(async (req, res) => {
       const riderState = upsertRiderInRoom(room, r, r.id.slice(0, 48));
       broadcastRoom(room, { type: 'rider_update', rider: riderState, serverTime: riderState.updatedAt });
       return sendJson(req, res, 200, { ok: true, serverTime: riderState.updatedAt });
+    }
+
+    // Guaranteed HTTP Clear-SOS endpoint (works even when WebSocket is in deep-sleep mode)
+    const clearSosMatch = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9-]+)\/clear-sos$/);
+    if (clearSosMatch && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const room = getOrCreateRoom(clearSosMatch[1]);
+      const targetId = typeof body?.targetRiderId === 'string' ? body.targetRiderId.slice(0, 48) : '';
+      if (targetId && room.riders.has(targetId)) {
+        const r = room.riders.get(targetId);
+        r.sos = false;
+        r.statusNote = 'SOS отключён ✅';
+        r.updatedAt = Date.now();
+        room.riders.set(targetId, r);
+        broadcastRoom(room, { type: 'rider_update', rider: r, serverTime: r.updatedAt });
+      }
+      return sendJson(req, res, 200, { ok: true });
     }
 
     if (url.pathname === '/api/resorts/krasnaya-polyana' && req.method === 'GET') {

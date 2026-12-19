@@ -1284,17 +1284,14 @@ export const App: React.FC = () => {
     stopLoudAlertSiren();
     setSirenOn(false);
     statusNoteRef.current = 'SOS отключён ✅';
+    // Wake WebSocket immediately AND send guaranteed HTTP clear-sos so it never gets dropped while WS is sleeping
+    syncClientRef.current?.setSleepMode(false);
     syncClientRef.current?.clearSos(profile.id);
-    syncClientRef.current?.sendStatusPing(
-      profile.id,
-      profile.name,
-      profile.color,
-      'SOS отключён ✅',
-      false,
-      false,
-      profile.phone || ''
-    );
-    if (livePosRef.current) pushMyTelemetryNow();
+    fetch(apiUrl(`/api/rooms/${encodeURIComponent(roomCodeRef.current || 'SKI-ALL')}/clear-sos`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetRiderId: profile.id })
+    }).catch(() => undefined);
     if (hasNativeBackgroundGps()) {
       updateNativeBackgroundConfig({
         roomCode: roomCodeRef.current,
@@ -1307,11 +1304,16 @@ export const App: React.FC = () => {
       });
     }
     showToast('Режим SOS отключён ✅');
-  }, [profile, pushMyTelemetryNow, showToast]);
+  }, [profile, showToast]);
 
   const handleClearFriendSos = useCallback(
     (riderId: string, riderName?: string) => {
       syncClientRef.current?.clearSos(riderId);
+      fetch(apiUrl(`/api/rooms/${encodeURIComponent(roomCodeRef.current || 'SKI-ALL')}/clear-sos`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetRiderId: riderId })
+      }).catch(() => undefined);
       setFriends((prev) =>
         prev.map((f) => (f.id === riderId ? { ...f, sos: false, statusNote: 'SOS отключён ✅' } : f))
       );
