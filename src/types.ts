@@ -182,6 +182,7 @@ export interface UserProfile {
   gear: GearType;
   color: string;
   batteryMode: 'accurate' | 'eco';
+  trackingSpeedMode: 'fast' | 'slow';
   quietHoursEnabled: boolean;
   quietStartHour: number;
   sunMode: boolean;

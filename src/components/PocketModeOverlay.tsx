@@ -24,6 +24,8 @@ interface PocketModeOverlayProps {
   friendsCount: number;
   alertMode?: boolean;
   alertStatusText?: string;
+  trackingSpeedMode?: 'fast' | 'slow';
+  onChangeTrackingMode?: (mode: 'fast' | 'slow') => void;
   lat?: number | null;
   lng?: number | null;
   batteryLevel?: number | null;
@@ -49,6 +51,8 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
   friendsCount,
   alertMode = false,
   alertStatusText = 'АЛЕРТ · ГЛУБОКИЙ СОН',
+  trackingSpeedMode = 'fast',
+  onChangeTrackingMode,
   lat = null,
   lng = null,
   batteryLevel = null,
@@ -281,13 +285,74 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
           </div>
         </div>
       ) : (
-        <div className="tabular" style={{ textAlign: 'center', opacity: 0.72 }}>
-          <div style={{ fontSize: 82, fontWeight: 900, lineHeight: 0.95, letterSpacing: '-0.04em', color: '#e2e8f0' }}>
-            {Math.round(speedKmh)}
+        <div
+          className="tabular"
+          style={{
+            textAlign: 'center',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 14,
+            width: '100%',
+            maxWidth: 320
+          }}
+        >
+          <div style={{ opacity: 0.72 }}>
+            <div style={{ fontSize: 82, fontWeight: 900, lineHeight: 0.95, letterSpacing: '-0.04em', color: '#e2e8f0' }}>
+              {Math.round(speedKmh)}
+            </div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#64748b', marginTop: 6 }}>
+              КМ/Ч · МАКС {Math.round(maxSpeedKmh)} · {altitude !== null ? `${Math.round(altitude)} М` : '—'} · ▼{Math.round(verticalDropM)} М
+            </div>
           </div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: '#64748b', marginTop: 6 }}>
-            КМ/Ч · МАКС {Math.round(maxSpeedKmh)} · {altitude !== null ? `${Math.round(altitude)} М` : '—'} · ▼{Math.round(verticalDropM)} М
-          </div>
+
+          {onChangeTrackingMode && (
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <button
+                  className="btn btn-sm"
+                  style={{
+                    minHeight: 46,
+                    fontWeight: 800,
+                    background:
+                      trackingSpeedMode === 'fast'
+                        ? 'rgba(56,189,248,0.22)'
+                        : 'rgba(148,163,184,0.08)',
+                    border: `1px solid ${
+                      trackingSpeedMode === 'fast' ? '#38bdf8' : 'rgba(148,163,184,0.25)'
+                    }`,
+                    color: trackingSpeedMode === 'fast' ? '#7dd3fc' : '#64748b'
+                  }}
+                  onClick={() => onChangeTrackingMode('fast')}
+                >
+                  ⚡ FAST · 5с
+                </button>
+                <button
+                  className="btn btn-sm"
+                  style={{
+                    minHeight: 46,
+                    fontWeight: 800,
+                    background:
+                      trackingSpeedMode === 'slow'
+                        ? 'rgba(34,197,94,0.22)'
+                        : 'rgba(148,163,184,0.08)',
+                    border: `1px solid ${
+                      trackingSpeedMode === 'slow' ? '#22c55e' : 'rgba(148,163,184,0.25)'
+                    }`,
+                    color: trackingSpeedMode === 'slow' ? '#4ade80' : '#64748b'
+                  }}
+                  onClick={() => onChangeTrackingMode('slow')}
+                >
+                  🔋 SLOW · 15с
+                </button>
+              </div>
+              <div style={{ fontSize: 11, color: '#64748b' }}>
+                {trackingSpeedMode === 'fast'
+                  ? 'Активный трек: GPS каждые 5 сек (по умолчанию)'
+                  : 'Щадящий режим: GPS раз в 15 с в движении / 3 мин на месте'}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

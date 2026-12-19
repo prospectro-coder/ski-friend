@@ -436,12 +436,14 @@ export const App: React.FC = () => {
         });
       }
 
-      // Always stream live GPS to friends in group (throttled cleanly by alert / battery mode)
+      // Always stream live GPS to friends (throttled cleanly by alert / FAST-SLOW / battery mode)
       const minIntervalMs = sosRef.current
         ? 20000
-        : profileRef.current.batteryMode === 'eco'
-          ? 4000
-          : 1500;
+        : profileRef.current.trackingSpeedMode === 'slow'
+          ? 15000
+          : profileRef.current.batteryMode === 'eco'
+            ? 4000
+            : 1500;
       if (Date.now() - lastSyncSentAtRef.current >= minIntervalMs) {
         pushMyTelemetryNow(nextLive);
       }
@@ -969,6 +971,104 @@ export const App: React.FC = () => {
     },
     [profile.name, selectedFriendId, showToast]
   );
+
+  // Lite / OLED Pocket Mode Duty-Cycled Tracking:
+  // - FAST (default): GPS check + track point + live friend sync every 5 seconds
+  // - SLOW (battery saver): GPS check every 15s while moving, every 3 min (180s) when stationary
+  useEffect(() => {
+    if (!pocketMode || sosAlertMode) return;
+
+    if (watchIdRef.current !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+
+    let cancelled = false;
+    let timer: number | null = null;
+    let lastMotionAt = livePosRef.current && livePosRef.current.speedKmh >= 3 ? Date.now() : 0;
+    let isMoving = lastMotionAt > 0;
+
+    const getDelayMs = () => {
+      if (profileRef.current.trackingSpeedMode === 'fast') return 5000;
+      if (!isMoving) return 180000; // SLOW stationary: 3 minutes
+      return 15000; // SLOW moving: 15 seconds
+    };
+
+    const scheduleNext = (ms: number) => {
+      if (cancelled) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(runLiteTick, ms);
+    };
+
+    const runLiteTick = () => {
+      if (cancelled) return;
+      const now = Date.now();
+      if (isMoving && now - lastMotionAt >= 30000) {
+        isMoving = false;
+      }
+
+      if (hasNativeBackgroundGps() || !('geolocation' in navigator)) {
+        if (livePosRef.current) pushMyTelemetryNow(livePosRef.current);
+        scheduleNext(getDelayMs());
+        return;
+      }
+
+      const slowMode = profileRef.current.trackingSpeedMode === 'slow';
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (cancelled) return;
+          ingestRawFix({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            altitude: pos.coords.altitude,
+            speedMs: pos.coords.speed,
+            accuracy: pos.coords.accuracy,
+            heading: pos.coords.heading,
+            timestamp: pos.timestamp || Date.now()
+          });
+          const spd = Math.max(livePosRef.current?.speedKmh ?? 0, (pos.coords.speed ?? 0) * 3.6);
+          if (spd >= 3) {
+            isMoving = true;
+            lastMotionAt = Date.now();
+          }
+          pushMyTelemetryNow();
+          scheduleNext(getDelayMs());
+        },
+        () => {
+          if (cancelled) return;
+          scheduleNext(getDelayMs());
+        },
+        { enableHighAccuracy: !slowMode, maximumAge: slowMode ? 10000 : 0, timeout: 10000 }
+      );
+    };
+
+    const handleMotion = (ev: DeviceMotionEvent) => {
+      if (cancelled) return;
+      const a = ev.accelerationIncludingGravity;
+      if (!a || a.x === null || a.y === null || a.z === null) return;
+      const mag = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+      if (Math.abs(mag - 9.81) > 1.75) {
+        const wasIdle = !isMoving;
+        isMoving = true;
+        lastMotionAt = Date.now();
+        if (wasIdle && profileRef.current.trackingSpeedMode === 'slow') {
+          scheduleNext(1500);
+        }
+      }
+    };
+
+    window.addEventListener('devicemotion', handleMotion, { passive: true });
+    scheduleNext(getDelayMs());
+
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('devicemotion', handleMotion);
+      if (gpsActive && !sosAlertMode && !hasNativeBackgroundGps()) {
+        startGpsWatch(false);
+      }
+    };
+  }, [pocketMode, sosAlertMode, profile.trackingSpeedMode, gpsActive, ingestRawFix, pushMyTelemetryNow, startGpsWatch]);
 
   // Auto-unlock iOS Safari AudioContext on first touch so incoming loud alerts sound immediately
   useEffect(() => installAudioAutoUnlock(), []);
@@ -1520,9 +1620,9 @@ export const App: React.FC = () => {
       )}
 
       <div className="main-stage">
-        {/* Persistent Winter Alpine Map Stage (unmounted during Alert mode to save battery) */}
+        {/* Persistent Winter Alpine Map Stage (unmounted during OLED Lite / Alert mode to save battery) */}
         <div className="map-stage">
-          {!sosAlertMode && (
+          {!sosAlertMode && !pocketMode && (
           <SkiMap
             center={mapCenter}
             zoom={14}
@@ -2107,6 +2207,18 @@ export const App: React.FC = () => {
           friendsCount={friends.length}
           alertMode={sosAlertMode}
           alertStatusText={alertStatusText}
+          trackingSpeedMode={profile.trackingSpeedMode}
+          onChangeTrackingMode={(mode) => {
+            handleUpdateProfile({
+              trackingSpeedMode: mode,
+              batteryMode: mode === 'slow' ? 'eco' : 'accurate'
+            });
+            showToast(
+              mode === 'slow'
+                ? '🔋 Режим SLOW: GPS раз в 15с в движении / 3м на месте'
+                : '⚡ Режим FAST: активный трек (GPS раз в 5с)'
+            );
+          }}
           lat={livePos?.lat ?? null}
           lng={livePos?.lng ?? null}
           batteryLevel={batteryLevel}

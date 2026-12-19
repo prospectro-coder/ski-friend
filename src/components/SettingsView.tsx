@@ -380,6 +380,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
 
+          <div className="toggle-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>Режим трекинга Lite / OLED (FAST / SLOW)</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                {profile.trackingSpeedMode === 'slow'
+                  ? 'SLOW (щадящий): GPS раз в 15 сек при движении, раз в 3 мин на месте — максимум батареи'
+                  : 'FAST (активный по умолчанию): GPS раз в 5 сек в Lite-режиме и 1.5 сек на карте'}
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button
+                className={`btn btn-sm ${profile.trackingSpeedMode === 'fast' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() =>
+                  onUpdateProfile({ trackingSpeedMode: 'fast', batteryMode: 'accurate' })
+                }
+              >
+                ⚡ FAST (5 сек)
+              </button>
+              <button
+                className={`btn btn-sm ${profile.trackingSpeedMode === 'slow' ? 'btn-primary' : 'btn-ghost'}`}
+                style={
+                  profile.trackingSpeedMode === 'slow'
+                    ? { background: '#16a34a', borderColor: '#22c55e', color: '#fff' }
+                    : undefined
+                }
+                onClick={() =>
+                  onUpdateProfile({ trackingSpeedMode: 'slow', batteryMode: 'eco' })
+                }
+              >
+                🔋 SLOW (15 сек)
+              </button>
+            </div>
+          </div>
+
           <div className="toggle-row">
             <div>
               <div style={{ fontWeight: 700, fontSize: 14 }}>Эко-батарея GPS (мороз)</div>
