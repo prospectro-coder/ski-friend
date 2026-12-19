@@ -8,8 +8,8 @@ const __dirname = path.dirname(__filename);
 
 export const SIDESTORE_DIR = path.resolve(__dirname, '../sidestore');
 export const IPA_FILENAME = 'SkiFriend.ipa';
-export const IPA_VERSION = '2.2.0';
-export const IPA_BUILD = '220';
+export const IPA_VERSION = '2.11.0';
+export const IPA_BUILD = '2110';
 
 function getIpaInfo() {
   const ipaPath = path.join(SIDESTORE_DIR, IPA_FILENAME);
