@@ -1,2 +1,2 @@
-export const APP_VERSION = '2.10.0';
-export const APP_BUILD_LABEL = 'Рельеф OpenTopo + Хребет Аибга + Цвета трасс 2026 · 19.12.2026';
+export const APP_VERSION = '2.10.1';
+export const APP_BUILD_LABEL = 'Синяя Восточная + Вращение карты (Mac & iPhone) · 19.12.2026';

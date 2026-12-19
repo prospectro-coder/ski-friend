@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import 'leaflet-rotate';
+import { Compass, RotateCcw, RotateCw } from 'lucide-react';
 import { difficultyColor, difficultyLabelRu, formatRelativeTimeRu, speedToColor } from '../engine/geo';
 import type {
   MapLayerMode,
@@ -140,6 +142,7 @@ export const SkiMap: React.FC<SkiMapProps> = ({
   const accuracyCircleRef = useRef<L.Circle | null>(null);
 
   const [currentZoom, setCurrentZoom] = useState<number>(zoom);
+  const [bearing, setBearing] = useState<number>(180);
 
   const dropRallyRef = useRef(dropRallyMode);
   dropRallyRef.current = dropRallyMode;
@@ -159,7 +162,12 @@ export const SkiMap: React.FC<SkiMapProps> = ({
       maxZoom: 18,
       zoomControl: false,
       attributionControl: true,
-      preferCanvas: true,
+      preferCanvas: false,
+      rotate: true,
+      touchRotate: true,
+      shiftKeyRotate: true,
+      rotateControl: false,
+      bearing: 180,
       touchZoom: true,
       scrollWheelZoom: true,
       doubleClickZoom: true,
@@ -168,6 +176,12 @@ export const SkiMap: React.FC<SkiMapProps> = ({
       wheelDebounceTime: 40,
       wheelPxPerZoomLevel: 85,
       bounceAtZoomLimits: false
+    } as L.MapOptions & {
+      rotate?: boolean;
+      touchRotate?: boolean;
+      shiftKeyRotate?: boolean;
+      rotateControl?: boolean;
+      bearing?: number;
     });
 
     pistesLayerRef.current = L.layerGroup().addTo(map);
@@ -181,6 +195,12 @@ export const SkiMap: React.FC<SkiMapProps> = ({
 
     map.on('dragstart', () => onDragRef.current());
     map.on('zoomend', () => setCurrentZoom(map.getZoom()));
+    map.on('rotate', () => {
+      const m = map as L.Map & { getBearing?: () => number };
+      if (typeof m.getBearing === 'function') {
+        setBearing(Math.round(((m.getBearing() % 360) + 360) % 360));
+      }
+    });
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (dropRallyRef.current) {
         onRallyTapRef.current(e.latlng.lat, e.latlng.lng);
@@ -726,11 +746,81 @@ export const SkiMap: React.FC<SkiMapProps> = ({
     map.fitBounds(bounds, { padding: [70, 120], maxZoom: 16, animate: true });
   }, [fitBoundsRequest]);
 
+  const rotateBy = (delta: number) => {
+    const m = mapRef.current as (L.Map & { setBearing?: (deg: number) => void }) | null;
+    if (!m || typeof m.setBearing !== 'function') return;
+    const next = (((bearing + delta) % 360) + 360) % 360;
+    m.setBearing(next);
+    setBearing(next);
+  };
+
+  const toggleMountainNorth = () => {
+    const m = mapRef.current as (L.Map & { setBearing?: (deg: number) => void }) | null;
+    if (!m || typeof m.setBearing !== 'function') return;
+    const next = bearing === 180 ? 0 : 180;
+    m.setBearing(next);
+    setBearing(next);
+  };
+
   return (
-    <div
-      ref={containerRef}
-      className="map-canvas"
-      style={{ cursor: dropRallyMode ? 'crosshair' : 'grab' }}
-    />
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <div
+        ref={containerRef}
+        className="map-canvas"
+        style={{ cursor: dropRallyMode ? 'crosshair' : 'grab' }}
+      />
+      {/* Rotation Control (works on MacBook with clicks or Shift+Drag, and on iPhone with 2 fingers or taps) */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 12,
+          top: 'calc(env(safe-area-inset-top, 0px) + 118px)',
+          zIndex: 620,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+          pointerEvents: 'auto'
+        }}
+      >
+        <button
+          type="button"
+          className="map-fab"
+          style={{ width: 40, height: 40 }}
+          onClick={() => rotateBy(-30)}
+          title="Повернуть влево (или Shift + мышь)"
+          aria-label="Повернуть карту влево"
+        >
+          <RotateCcw size={17} />
+        </button>
+        <button
+          type="button"
+          className="map-fab"
+          style={{ width: 40, height: 40, fontSize: 10, fontWeight: 900, flexDirection: 'column', gap: 1 }}
+          onClick={toggleMountainNorth}
+          title={bearing === 180 ? 'Сейчас: Гора сверху (нажми для Севера)' : 'Сейчас: Север сверху (нажми для Горы сверху)'}
+          aria-label="Сбросить поворот карты"
+        >
+          <Compass
+            size={15}
+            style={{
+              transform: `rotate(${-bearing}deg)`,
+              transition: 'transform 0.2s ease',
+              color: bearing === 180 ? '#38bdf8' : '#f8fafc'
+            }}
+          />
+          <span className="tabular">{bearing}°</span>
+        </button>
+        <button
+          type="button"
+          className="map-fab"
+          style={{ width: 40, height: 40 }}
+          onClick={() => rotateBy(30)}
+          title="Повернуть вправо (или Shift + мышь)"
+          aria-label="Повернуть карту вправо"
+        >
+          <RotateCw size={17} />
+        </button>
+      </div>
+    </div>
   );
 };
