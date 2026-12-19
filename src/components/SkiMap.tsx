@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import 'leaflet-rotate';
+import { Compass, RotateCcw, RotateCw } from 'lucide-react';
 import { difficultyColor, difficultyLabelRu, formatRelativeTimeRu, speedToColor } from '../engine/geo';
 import type {
   MapLayerMode,
@@ -140,6 +142,7 @@ export const SkiMap: React.FC<SkiMapProps> = ({
   const accuracyCircleRef = useRef<L.Circle | null>(null);
 
   const [currentZoom, setCurrentZoom] = useState<number>(zoom);
+  const [bearing, setBearing] = useState<number>(0);
 
   const dropRallyRef = useRef(dropRallyMode);
   dropRallyRef.current = dropRallyMode;
@@ -159,7 +162,12 @@ export const SkiMap: React.FC<SkiMapProps> = ({
       maxZoom: 18,
       zoomControl: false,
       attributionControl: true,
-      preferCanvas: true,
+      preferCanvas: false,
+      rotate: true,
+      touchRotate: true,
+      shiftKeyRotate: false,
+      rotateControl: false,
+      bearing: 0,
       touchZoom: true,
       scrollWheelZoom: true,
       doubleClickZoom: true,
@@ -168,6 +176,12 @@ export const SkiMap: React.FC<SkiMapProps> = ({
       wheelDebounceTime: 40,
       wheelPxPerZoomLevel: 85,
       bounceAtZoomLimits: false
+    } as L.MapOptions & {
+      rotate?: boolean;
+      touchRotate?: boolean;
+      shiftKeyRotate?: boolean;
+      rotateControl?: boolean;
+      bearing?: number;
     });
 
     pistesLayerRef.current = L.layerGroup().addTo(map);
@@ -181,6 +195,21 @@ export const SkiMap: React.FC<SkiMapProps> = ({
 
     map.on('dragstart', () => onDragRef.current());
     map.on('zoomend', () => setCurrentZoom(map.getZoom()));
+    map.on('rotate', () => {
+      const m = map as L.Map & { getBearing?: () => number; setBearing?: (deg: number) => void };
+      if (typeof m.getBearing === 'function') {
+        let b = ((m.getBearing() % 360) + 360) % 360;
+        if (b > 180) b -= 360; // normalize to -180..+180
+        if (b > 60) {
+          b = 60;
+          m.setBearing?.(60);
+        } else if (b < -60) {
+          b = -60;
+          m.setBearing?.(-60);
+        }
+        setBearing(Math.round(b));
+      }
+    });
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (dropRallyRef.current) {
         onRallyTapRef.current(e.latlng.lat, e.latlng.lng);
@@ -726,11 +755,116 @@ export const SkiMap: React.FC<SkiMapProps> = ({
     map.fitBounds(bounds, { padding: [70, 120], maxZoom: 16, animate: true });
   }, [fitBoundsRequest]);
 
+  const clampBearing = (deg: number) => Math.max(-60, Math.min(60, Math.round(deg)));
+
+  const applyBearing = (deg: number) => {
+    const clamped = clampBearing(deg);
+    const m = mapRef.current as (L.Map & { setBearing?: (d: number) => void }) | null;
+    if (m && typeof m.setBearing === 'function') {
+      m.setBearing(clamped);
+    }
+    setBearing(clamped);
+  };
+
+  // MacBook smooth compass rotation: Right-Click + Drag OR Shift/Option + Drag (clamped ±60° so map never lays sideways)
+  const rotDragRef = useRef<{ active: boolean; startX: number; startBearing: number } | null>(null);
+
+  const handleRotPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 2 || e.altKey || e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      rotDragRef.current = { active: true, startX: e.clientX, startBearing: bearing };
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    }
+  };
+
+  const handleRotPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = rotDragRef.current;
+    if (!st?.active) return;
+    e.preventDefault();
+    const dx = e.clientX - st.startX;
+    applyBearing(st.startBearing + dx * 0.45);
+  };
+
+  const handleRotPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (rotDragRef.current?.active) {
+      rotDragRef.current = null;
+      try {
+        (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   return (
     <div
-      ref={containerRef}
-      className="map-canvas"
-      style={{ cursor: dropRallyMode ? 'crosshair' : 'grab' }}
-    />
+      style={{ position: 'relative', width: '100%', height: '100%' }}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDownCapture={handleRotPointerDown}
+      onPointerMoveCapture={handleRotPointerMove}
+      onPointerUpCapture={handleRotPointerUp}
+      onPointerCancelCapture={handleRotPointerUp}
+    >
+      <div
+        ref={containerRef}
+        className="map-canvas"
+        style={{ cursor: dropRallyMode ? 'crosshair' : 'grab' }}
+      />
+      {/* Clamped ±60° Compass Rotation Control (never tilts sideways!) */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 12,
+          bottom: 168,
+          zIndex: 920,
+          display: 'flex',
+          flexDirection: 'row',
+          gap: 6,
+          pointerEvents: 'auto'
+        }}
+      >
+        <button
+          type="button"
+          className="map-fab"
+          style={{ width: 40, height: 40 }}
+          onClick={() => applyBearing(bearing - 15)}
+          disabled={bearing <= -60}
+          title="Повернуть влево на 15° (или ПКМ / Shift + мышь)"
+          aria-label="Повернуть влево"
+        >
+          <RotateCcw size={17} />
+        </button>
+        <button
+          type="button"
+          className="map-fab"
+          style={{ width: 46, height: 40, fontSize: 10, fontWeight: 900, flexDirection: 'column', gap: 1 }}
+          onClick={() => applyBearing(0)}
+          title="Выровнять карту (0°)"
+          aria-label="Выровнять карту"
+        >
+          <Compass
+            size={15}
+            style={{
+              transform: `rotate(${-bearing}deg)`,
+              transition: 'transform 0.15s ease',
+              color: bearing === 0 ? '#38bdf8' : '#f8fafc'
+            }}
+          />
+          <span className="tabular">{bearing > 0 ? `+${bearing}°` : `${bearing}°`}</span>
+        </button>
+        <button
+          type="button"
+          className="map-fab"
+          style={{ width: 40, height: 40 }}
+          onClick={() => applyBearing(bearing + 15)}
+          disabled={bearing >= 60}
+          title="Повернуть вправо на 15° (или ПКМ / Shift + мышь)"
+          aria-label="Повернуть вправо"
+        >
+          <RotateCw size={17} />
+        </button>
+      </div>
+    </div>
   );
 };
