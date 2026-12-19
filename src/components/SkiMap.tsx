@@ -219,12 +219,14 @@ export const SkiMap: React.FC<SkiMapProps> = ({
       ).addTo(map);
       baseLayersRef.current.push(topo);
     } else {
-      // Pure watermark-free sculpted 3D snowy mountain hillshade (zero API-key watermarks!)
-      const hillshade = L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 18, opacity: 1, className: 'sf-winter-snow-tiles', attribution: 'Esri Relief · OSM' }
-      ).addTo(map);
-      baseLayersRef.current.push(hillshade);
+      // Crisp Alpine Topographic Relief (forest green, snow peaks, contour lines & Aibga ridge clearly readable on small phones)
+      const alpineTopo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+        maxNativeZoom: 17,
+        maxZoom: 18,
+        subdomains: ['a', 'b', 'c'],
+        attribution: 'OpenTopoMap · OSM'
+      }).addTo(map);
+      baseLayersRef.current.push(alpineTopo);
     }
   }, [layerMode]);
 
@@ -242,6 +244,32 @@ export const SkiMap: React.FC<SkiMapProps> = ({
 
     const orderRank: Record<PisteStatus, number> = { closed: 0, unknown: 1, planned: 2, open: 3 };
     const sorted = [...filtered].sort((a, b) => (orderRank[a.status] || 0) - (orderRank[b.status] || 0));
+
+    // Draw crisp Aibga Ridge spine (Хребет Аибга) so riders always see the main mountain crest
+    const aibgaRidgeCoords: [number, number][] = [
+      [43.6285, 40.2365], // Аибга-1 / Западный гребень
+      [43.6338, 40.2535], // Чёрная Пирамида 2375 м
+      [43.6332, 40.2675], // Цирк-2 / Восточный гребень 2300 м
+      [43.6345, 40.2855], // Альпика / Приют Ветров 2256 м
+      [43.6258, 40.3025], // Роза Пик 2320 м
+      [43.6122, 40.3265]  // Каменный Столб 2509 м
+    ];
+    L.polyline(aibgaRidgeCoords, {
+      color: layerMode === 'satellite' ? '#f8fafc' : '#334155',
+      weight: 2.2,
+      opacity: 0.72,
+      dashArray: '6 5',
+      interactive: false
+    }).addTo(pGroup);
+
+    const ridgeBadge = L.divIcon({
+      className: '',
+      iconSize: [0, 0],
+      html: `<div style="transform:translate(-50%,-50%);white-space:nowrap;padding:2px 8px;border-radius:999px;background:rgba(15,23,42,0.82);color:#e2e8f0;font-size:10.5px;font-weight:800;letter-spacing:0.04em;border:1px solid rgba(255,255,255,0.28);box-shadow:0 2px 8px rgba(0,0,0,0.45)">⛰ ХРЕБЕТ АИБГА · 2375 м</div>`
+    });
+    L.marker([43.6338, 40.262], { icon: ridgeBadge, interactive: false, zIndexOffset: 240 }).addTo(pGroup);
+
+    const casingColor = layerMode === 'satellite' ? 'rgba(255,255,255,0.92)' : 'rgba(15,23,42,0.78)';
 
     for (const f of sorted) {
       const isHighlighted = f.id === highlightedPisteId;
@@ -278,11 +306,12 @@ export const SkiMap: React.FC<SkiMapProps> = ({
         }).addTo(pGroup);
       }
 
-      // Always render all ski trails in vivid difficulty colors so the resort map is always open & clear
+      // Sleek, terrain-hugging ski trails with crisp contrast casing (readable on small phone screens)
       L.polyline(f.coords, {
-        color: '#ffffff',
-        weight: isHighlighted ? 10 : 7,
-        opacity: isClosed ? 0.78 : 0.94,
+        color: casingColor,
+        weight: isHighlighted ? 9 : 5.2,
+        opacity: isHighlighted ? 0.96 : 0.85,
+        smoothFactor: 0.4,
         lineCap: 'round',
         lineJoin: 'round',
         interactive: false
@@ -290,9 +319,10 @@ export const SkiMap: React.FC<SkiMapProps> = ({
 
       const core = L.polyline(f.coords, {
         color,
-        weight: isHighlighted ? 6 : 4.2,
-        opacity: isClosed ? 0.82 : 1,
-        dashArray: f.difficulty === 'freeride' ? '8 6' : undefined,
+        weight: isHighlighted ? 5.6 : 3.2,
+        opacity: 1,
+        smoothFactor: 0.4,
+        dashArray: f.difficulty === 'freeride' ? '7 5' : undefined,
         lineCap: 'round',
         lineJoin: 'round'
       });

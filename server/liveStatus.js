@@ -120,10 +120,20 @@ async function fetchKrasnayaPolyanaOfficial() {
 
   try {
     const html = await fetchText('https://krasnayapolyanaresort.ru/ski-slopes');
-    const parts = html.split('<h5 class="ant-typography ant">').slice(1);
-    for (const p of parts) {
+    const iconColorToDiff = {
+      green: 'novice',
+      blue: 'easy',
+      red: 'intermediate',
+      black: 'advanced'
+    };
+    const parts = html.split('<h5 class="ant-typography ant">');
+    for (let i = 1; i < parts.length; i++) {
+      const prevChunk = parts[i - 1].slice(-500);
+      const p = parts[i];
       const name = unescapeHtml(p.split('</h5>', 1)[0]);
       if (!name || name.length > 60) continue;
+      const iconMatch = prevChunk.match(/slopes-icon\s+(green|blue|red|black)/i);
+      const officialDiff = iconMatch ? iconColorToDiff[iconMatch[1].toLowerCase()] : undefined;
       const head = p.slice(0, 1000);
       const colMatch = head.match(/<circle[^>]+fill="(#[0-9A-Fa-f]{6})"/);
       const col = colMatch ? colMatch[1].toUpperCase() : '';
@@ -141,6 +151,7 @@ async function fetchKrasnayaPolyanaOfficial() {
         resort: 'krasnaya-polyana',
         kind: 'piste',
         name,
+        difficulty: officialDiff,
         status: isOpen ? 'open' : 'closed',
         schedule: schedText || (isOpen ? 'Открыта сейчас' : 'По расписанию'),
         lengthM: lenMatch ? Number(lenMatch[1]) : null,
@@ -512,6 +523,8 @@ export async function refreshLiveResortStatus(force = false) {
         const hit = matchStatus(f, index);
         return {
           ...f,
+          // Always prefer official 2026 resort difficulty over stale OpenStreetMap tags
+          difficulty: hit?.difficulty || f.difficulty,
           status: hit ? hit.status : 'unknown',
           schedule: hit ? hit.schedule : '',
           officialLengthM: hit?.lengthM || f.lengthM,
