@@ -109,6 +109,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [copied, setCopied] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
+  const [confirmSos, setConfirmSos] = useState(false);
   const [alertText, setAlertText] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -606,10 +607,26 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 >
                   <CheckCircle2 size={18} /> Выключить мой SOS-сигнал
                 </button>
+              ) : confirmSos ? (
+                <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <button
+                    className="btn"
+                    style={{ background: '#dc2626', color: '#fff', fontWeight: 900 }}
+                    onClick={() => {
+                      setConfirmSos(false);
+                      onSendPing('Нужна помощь! Мои координаты на карте 🆘', true, true);
+                    }}
+                  >
+                    🆘 Да, включить SOS
+                  </button>
+                  <button className="btn btn-ghost" onClick={() => setConfirmSos(false)}>
+                    Отмена
+                  </button>
+                </div>
               ) : (
                 <button
                   className="ping-btn sos-btn"
-                  onClick={() => onSendPing('Нужна помощь! Мои координаты на карте 🆘', true, true)}
+                  onClick={() => setConfirmSos(true)}
                 >
                   <ShieldAlert size={18} /> Алерт / SOS — ультра-эко (15с / 5м)
                 </button>
