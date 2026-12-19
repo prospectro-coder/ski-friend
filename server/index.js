@@ -212,6 +212,12 @@ function upsertRiderInRoom(room, r, riderId) {
       typeof r.statusNote === 'string' ? r.statusNote.slice(0, 80) : existing?.statusNote || '',
     sos: Boolean(r.sos),
     phone: typeof r.phone === 'string' ? r.phone.slice(0, 24) : existing?.phone || '',
+    recentTrack: Array.isArray(r.recentTrack)
+      ? r.recentTrack
+          .filter((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+          .slice(-40)
+          .map((p) => [Number(p[0].toFixed(5)), Number(p[1].toFixed(5))])
+      : existing?.recentTrack || [],
     battery: typeof r.battery === 'number' ? Math.round(r.battery) : existing?.battery ?? null,
     online: true,
     updatedAt: Date.now()

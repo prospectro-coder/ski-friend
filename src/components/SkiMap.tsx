@@ -572,6 +572,15 @@ export const SkiMap: React.FC<SkiMapProps> = ({
       if (f.lat === null || f.lng === null) continue;
       const isSelected = f.id === selectedFriendId;
       const stale = !f.online || Date.now() - f.updatedAt > 90000;
+      if (Array.isArray(f.recentTrack) && f.recentTrack.length >= 2) {
+        L.polyline(f.recentTrack, {
+          color: f.sos ? '#ef4444' : f.color || '#38bdf8',
+          weight: isSelected ? 4.5 : 3,
+          opacity: stale ? 0.35 : 0.72,
+          dashArray: '6 6',
+          interactive: false
+        }).addTo(group);
+      }
       const gearEmoji = f.gear === 'ski' ? '🎿' : '🏂';
       const speedBadge = f.speedKmh >= 3 ? ` · ${Math.round(f.speedKmh)}` : '';
 

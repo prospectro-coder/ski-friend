@@ -225,6 +225,7 @@ export const App: React.FC = () => {
   const syncClientRef = useRef<FriendSyncClient | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const lastSyncSentAtRef = useRef<number>(0);
+  const recentTrailRef = useRef<[number, number][]>([]);
   const lastExternalLoadCoordRef = useRef<[number, number] | null>(null);
   const statusNoteRef = useRef<string>('');
   const sosRef = useRef<boolean>(false);
@@ -332,6 +333,7 @@ export const App: React.FC = () => {
       statusNote: statusNoteRef.current,
       sos: sosRef.current,
       phone: prof.phone || '',
+      recentTrack: recentTrailRef.current,
       battery: batteryRef.current,
       online: true,
       updatedAt: Date.now()
@@ -383,6 +385,14 @@ export const App: React.FC = () => {
       };
       setLivePos(nextLive);
       livePosRef.current = nextLive;
+
+      // Maintain compact recent trail ring buffer (last 40 points, >= 6m apart) for batched friend sync
+      const trail = recentTrailRef.current;
+      const lastPt = trail[trail.length - 1];
+      if (!lastPt || haversineMeters(lastPt[0], lastPt[1], filtered.lat, filtered.lng) >= 6) {
+        trail.push([Number(filtered.lat.toFixed(5)), Number(filtered.lng.toFixed(5))]);
+        if (trail.length > 40) trail.shift();
+      }
 
       const detectedResort = detectNearestResort(filtered.lat, filtered.lng);
       setResortName(detectedResort);
@@ -436,14 +446,12 @@ export const App: React.FC = () => {
         });
       }
 
-      // Always stream live GPS to friends (throttled cleanly by alert / FAST-SLOW / battery mode)
+      // Layer 2 (Network Sync): batched server sync interval separated from smooth local GPS
       const minIntervalMs = sosRef.current
         ? 20000
         : profileRef.current.trackingSpeedMode === 'slow'
           ? 15000
-          : profileRef.current.batteryMode === 'eco'
-            ? 4000
-            : 1500;
+          : 5000;
       if (Date.now() - lastSyncSentAtRef.current >= minIntervalMs) {
         pushMyTelemetryNow(nextLive);
       }
@@ -972,9 +980,9 @@ export const App: React.FC = () => {
     [profile.name, selectedFriendId, showToast]
   );
 
-  // Lite / OLED Pocket Mode Duty-Cycled Tracking:
-  // - FAST (default): GPS check + track point + live friend sync every 5 seconds
-  // - SLOW (battery saver): GPS check every 15s while moving, every 3 min (180s) when stationary
+  // 2-Layer Lite / OLED Pocket Mode Engine:
+  // - Layer 1 (Local GPS & smooth track): FAST = every 2s, SLOW = every 5s while moving (sleeps when stationary)
+  // - Layer 2 (Batched Network Sync with recentTrack tail): FAST = every 5s, SLOW = every 15s moving / 3m stationary
   useEffect(() => {
     if (!pocketMode || sosAlertMode) return;
 
@@ -988,16 +996,29 @@ export const App: React.FC = () => {
     let lastMotionAt = livePosRef.current && livePosRef.current.speedKmh >= 3 ? Date.now() : 0;
     let isMoving = lastMotionAt > 0;
 
-    const getDelayMs = () => {
-      if (profileRef.current.trackingSpeedMode === 'fast') return 5000;
+    const getLocalGpsDelayMs = () => {
+      if (profileRef.current.trackingSpeedMode === 'fast') return 2000; // smooth 2s local track
       if (!isMoving) return 180000; // SLOW stationary: 3 minutes
-      return 15000; // SLOW moving: 15 seconds
+      return 5000; // SLOW moving: smooth 5s local track
+    };
+
+    const getNetworkSyncIntervalMs = () => {
+      if (profileRef.current.trackingSpeedMode === 'fast') return 5000; // FAST network batch: 5s
+      if (!isMoving) return 180000; // SLOW stationary: 3 minutes
+      return 15000; // SLOW moving network batch: 15s (uploads accumulated recentTrack)
     };
 
     const scheduleNext = (ms: number) => {
       if (cancelled) return;
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(runLiteTick, ms);
+    };
+
+    const maybeSyncBatch = () => {
+      const now = Date.now();
+      if (now - lastSyncSentAtRef.current >= getNetworkSyncIntervalMs()) {
+        pushMyTelemetryNow();
+      }
     };
 
     const runLiteTick = () => {
@@ -1008,8 +1029,8 @@ export const App: React.FC = () => {
       }
 
       if (hasNativeBackgroundGps() || !('geolocation' in navigator)) {
-        if (livePosRef.current) pushMyTelemetryNow(livePosRef.current);
-        scheduleNext(getDelayMs());
+        maybeSyncBatch();
+        scheduleNext(getLocalGpsDelayMs());
         return;
       }
 
@@ -1031,14 +1052,15 @@ export const App: React.FC = () => {
             isMoving = true;
             lastMotionAt = Date.now();
           }
-          pushMyTelemetryNow();
-          scheduleNext(getDelayMs());
+          maybeSyncBatch();
+          scheduleNext(getLocalGpsDelayMs());
         },
         () => {
           if (cancelled) return;
-          scheduleNext(getDelayMs());
+          maybeSyncBatch();
+          scheduleNext(getLocalGpsDelayMs());
         },
-        { enableHighAccuracy: !slowMode, maximumAge: slowMode ? 10000 : 0, timeout: 10000 }
+        { enableHighAccuracy: !slowMode, maximumAge: slowMode ? 4000 : 0, timeout: 10000 }
       );
     };
 
@@ -1058,7 +1080,7 @@ export const App: React.FC = () => {
     };
 
     window.addEventListener('devicemotion', handleMotion, { passive: true });
-    scheduleNext(getDelayMs());
+    scheduleNext(getLocalGpsDelayMs());
 
     return () => {
       cancelled = true;

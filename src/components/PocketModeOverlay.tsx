@@ -348,8 +348,8 @@ export const PocketModeOverlay: React.FC<PocketModeOverlayProps> = ({
               </div>
               <div style={{ fontSize: 11, color: '#64748b' }}>
                 {trackingSpeedMode === 'fast'
-                  ? 'Активный трек: GPS каждые 5 сек (по умолчанию)'
-                  : 'Щадящий режим: GPS раз в 15 с в движении / 3 мин на месте'}
+                  ? 'Трек: GPS каждые 2с · отправка друзьям каждые 5с'
+                  : 'Трек: GPS каждые 5с · пакет на сервер раз в 15с / 3м на месте'}
               </div>
             </div>
           )}

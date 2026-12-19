@@ -142,6 +142,7 @@ export interface RiderTelemetry {
   statusNote: string;
   sos: boolean;
   phone?: string;
+  recentTrack?: [number, number][];
   battery: number | null;
   online: boolean;
   updatedAt: number;

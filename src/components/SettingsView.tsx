@@ -385,8 +385,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div style={{ fontWeight: 700, fontSize: 14 }}>Режим трекинга Lite / OLED (FAST / SLOW)</div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                 {profile.trackingSpeedMode === 'slow'
-                  ? 'SLOW (щадящий): GPS раз в 15 сек при движении, раз в 3 мин на месте — максимум батареи'
-                  : 'FAST (активный по умолчанию): GPS раз в 5 сек в Lite-режиме и 1.5 сек на карте'}
+                  ? 'SLOW: локальный трек пишется раз в 5с, а на сервер уходит пакетом с хвостом трека раз в 15с (3м на месте)'
+                  : 'FAST (по умолчанию): плавный локальный трек (1–2с), отправка друзьям пакетом каждые 5с'}
               </div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
