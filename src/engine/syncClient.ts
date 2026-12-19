@@ -282,6 +282,10 @@ export class FriendSyncClient {
     }
   }
 
+  clearSos(targetRiderId?: string): void {
+    this.rawSend({ type: 'clear_sos', targetRiderId });
+  }
+
   leaveRoom(): void {
     this.rawSend({ type: 'leave' });
     this.disconnect(false);

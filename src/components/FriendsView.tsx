@@ -54,6 +54,7 @@ interface FriendsViewProps {
   isAdminStealth?: boolean;
   mySosActive?: boolean;
   onCancelMySos?: () => void;
+  onClearFriendSos?: (riderId: string, riderName?: string) => void;
   onEnableGps: () => void;
   onToggleShareGps: () => void;
   onCreateRoom: () => Promise<void>;
@@ -88,6 +89,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   isAdminStealth = false,
   mySosActive = false,
   onCancelMySos,
+  onClearFriendSos,
   onEnableGps,
   onToggleShareGps,
   onCreateRoom,
@@ -378,18 +380,22 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <span style={{ fontWeight: 800, fontSize: 16 }}>{f.name}</span>
                               {f.sos && (
-                                <span
+                                <button
+                                  onClick={() => onClearFriendSos?.(f.id, f.name)}
                                   style={{
                                     fontSize: 11,
                                     fontWeight: 900,
-                                    padding: '2px 7px',
+                                    padding: '2px 8px',
                                     borderRadius: 6,
                                     background: '#e11d48',
-                                    color: '#fff'
+                                    color: '#fff',
+                                    border: 'none',
+                                    cursor: 'pointer'
                                   }}
+                                  title="Нажми, чтобы отключить SOS"
                                 >
-                                  SOS
-                                </span>
+                                  SOS ✕
+                                </button>
                               )}
                             </div>
                             <div
@@ -441,35 +447,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           >
                             <Navigation size={14} /> Найти
                           </button>
-                          {confirmKickId === f.id ? (
-                            <div style={{ display: 'flex', gap: 4 }}>
-                              <button
-                                className="btn btn-sm"
-                                style={{ background: '#dc2626', color: '#fff', fontWeight: 800 }}
-                                onClick={() => {
-                                  setConfirmKickId(null);
-                                  onKickFriend(f);
-                                }}
-                              >
-                                Да
-                              </button>
-                              <button
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => setConfirmKickId(null)}
-                              >
-                                Нет
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              className="btn btn-ghost btn-sm"
-                              style={{ color: '#f87171', borderColor: 'rgba(248,113,113,0.3)' }}
-                              onClick={() => setConfirmKickId(f.id)}
-                              title={`Выгнать ${f.name} из группы`}
-                            >
-                              <UserMinus size={14} />
-                            </button>
-                          )}
                         </div>
                       </div>
 
@@ -572,7 +549,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           >
             <div className="card-title-row" style={{ marginBottom: 0 }}>
               <h2 className="card-title" style={{ color: '#fb923c' }}>
-                <BellRing size={18} /> Громкое оповещение группе
+                <BellRing size={18} /> Громкое оповещение всем
               </h2>
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.4 }}>
@@ -603,7 +580,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         {roomCode && (
           <div className="card">
             <div className="card-title-row">
-              <h2 className="card-title">Быстрый статус группе (под перчатку)</h2>
+              <h2 className="card-title">Быстрый статус (под перчатку)</h2>
             </div>
             <div className="ping-grid">
               {QUICK_PINGS.map((p) => (

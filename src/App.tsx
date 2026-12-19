@@ -1283,17 +1283,18 @@ export const App: React.FC = () => {
     sosRef.current = false;
     stopLoudAlertSiren();
     setSirenOn(false);
-    statusNoteRef.current = 'Всё в порядке, режим Алерт снят ✅';
+    statusNoteRef.current = 'SOS отключён ✅';
+    syncClientRef.current?.clearSos(profile.id);
     syncClientRef.current?.sendStatusPing(
       profile.id,
       profile.name,
       profile.color,
-      'Всё в порядке, режим Алерт снят ✅',
+      'SOS отключён ✅',
       false,
       false,
       profile.phone || ''
     );
-    pushMyTelemetryNow();
+    if (livePosRef.current) pushMyTelemetryNow();
     if (hasNativeBackgroundGps()) {
       updateNativeBackgroundConfig({
         roomCode: roomCodeRef.current,
@@ -1305,8 +1306,20 @@ export const App: React.FC = () => {
         ecoMode: profile.batteryMode === 'eco'
       });
     }
-    showToast('Режим Алерт отключён');
+    showToast('Режим SOS отключён ✅');
   }, [profile, pushMyTelemetryNow, showToast]);
+
+  const handleClearFriendSos = useCallback(
+    (riderId: string, riderName?: string) => {
+      syncClientRef.current?.clearSos(riderId);
+      setFriends((prev) =>
+        prev.map((f) => (f.id === riderId ? { ...f, sos: false, statusNote: 'SOS отключён ✅' } : f))
+      );
+      stopLoudAlertSiren();
+      showToast(riderName ? `SOS снят (${riderName})` : 'SOS отключён');
+    },
+    [showToast]
+  );
 
   const handleCenterOnMe = useCallback(() => {
     if (livePos) {
@@ -1577,18 +1590,41 @@ export const App: React.FC = () => {
                   </button>
 
                   <div style={{ display: 'flex', gap: 6 }}>
-                    {anySosFriend ? (
+                    {mySosActive ? (
                       <button
-                        className="glass-pill sos-pill"
-                        onClick={() => handleLocateFriend(anySosFriend)}
+                        className="glass-pill"
+                        style={{
+                          background: 'rgba(34,197,94,0.22)',
+                          borderColor: 'rgba(34,197,94,0.6)',
+                          color: '#4ade80',
+                          fontWeight: 800
+                        }}
+                        onClick={handleCancelSosAlert}
                       >
-                        🆘 {anySosFriend.name}
+                        ✅ Выкл SOS
                       </button>
+                    ) : anySosFriend ? (
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          className="glass-pill sos-pill"
+                          onClick={() => handleLocateFriend(anySosFriend)}
+                        >
+                          🆘 {anySosFriend.name}
+                        </button>
+                        <button
+                          className="glass-pill"
+                          style={{ padding: '0 10px', color: '#fca5a5', fontWeight: 800 }}
+                          onClick={() => handleClearFriendSos(anySosFriend.id, anySosFriend.name)}
+                          title="Выключить SOS"
+                        >
+                          ✕ SOS
+                        </button>
+                      </div>
                     ) : (
                       <button className="glass-pill" onClick={() => setTab('friends')}>
                         <Users size={15} color="var(--accent)" />
                         <span className="tabular">
-                          {roomCode ? `${friends.length}` : 'Друзья'}
+                          {friends.filter((f) => f.lat !== null && f.lng !== null).length}
                         </span>
                       </button>
                     )}
@@ -1931,6 +1967,7 @@ export const App: React.FC = () => {
             isAdminStealth={isAdminStealth}
             mySosActive={mySosActive}
             onCancelMySos={handleCancelSosAlert}
+            onClearFriendSos={handleClearFriendSos}
             onEnableGps={forceRequestPreciseGps}
             onToggleShareGps={() =>
               handleUpdateProfile({ shareGpsWithFriends: !profile.shareGpsWithFriends })

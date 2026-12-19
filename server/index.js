@@ -499,6 +499,22 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
+    if (msg.type === 'clear_sos') {
+      const targetId =
+        typeof msg.targetRiderId === 'string' && msg.targetRiderId
+          ? msg.targetRiderId.slice(0, 48)
+          : ws.riderId;
+      if (targetId && room.riders.has(targetId)) {
+        const r = room.riders.get(targetId);
+        r.sos = false;
+        r.statusNote = 'SOS отключён ✅';
+        r.updatedAt = Date.now();
+        room.riders.set(targetId, r);
+        broadcastRoom(room, { type: 'rider_update', rider: r, serverTime: r.updatedAt });
+      }
+      return;
+    }
+
     if (msg.type === 'leave' && ws.riderId) {
       room.riders.delete(ws.riderId);
       broadcastRoom(room, serializeRoom(room));

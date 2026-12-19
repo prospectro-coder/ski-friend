@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'ski-friend-shell-v4';
+const SHELL_CACHE = 'ski-friend-shell-v5';
 const TILE_CACHE = 'ski-friend-tiles-v2';
 const MAX_TILES = 450;
 
