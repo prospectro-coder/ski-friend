@@ -1727,23 +1727,6 @@ export const App: React.FC = () => {
                       >
                         ✅ Выкл SOS
                       </button>
-                    ) : anySosFriend ? (
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <button
-                          className="glass-pill sos-pill"
-                          onClick={() => handleLocateFriend(anySosFriend)}
-                        >
-                          🆘 {anySosFriend.name}
-                        </button>
-                        <button
-                          className="glass-pill"
-                          style={{ padding: '0 10px', color: '#fca5a5', fontWeight: 800 }}
-                          onClick={() => handleClearFriendSos(anySosFriend.id, anySosFriend.name)}
-                          title="Выключить SOS"
-                        >
-                          ✕ SOS
-                        </button>
-                      </div>
                     ) : (
                       <button className="glass-pill" onClick={() => setTab('friends')}>
                         <Users size={15} color="var(--accent)" />

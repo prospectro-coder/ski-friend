@@ -210,7 +210,8 @@ function upsertRiderInRoom(room, r, riderId) {
         : existing?.currentDifficulty || '',
     statusNote:
       typeof r.statusNote === 'string' ? r.statusNote.slice(0, 80) : existing?.statusNote || '',
-    sos: Boolean(r.sos),
+    // Never let stale background telemetry re-activate SOS; only explicit status_ping sets sos=true
+    sos: existing ? Boolean(existing.sos) : false,
     phone: typeof r.phone === 'string' ? r.phone.slice(0, 24) : existing?.phone || '',
     recentTrack: Array.isArray(r.recentTrack)
       ? r.recentTrack
