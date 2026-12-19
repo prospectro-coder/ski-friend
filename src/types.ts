@@ -94,12 +94,21 @@ export interface OfficialStatusItem {
   source: string;
 }
 
+export interface SkiSessionSchedule {
+  kind: 'morning' | 'day' | 'evening';
+  label: string;
+  start: string;
+  end: string;
+  note: string;
+}
+
 export interface ResortLiveSummary {
   id: string;
   name: string;
   subtitle: string;
   center: [number, number];
   zoom: number;
+  sessions?: SkiSessionSchedule[];
   openTrails: number;
   plannedTrails: number;
   closedTrails: number;

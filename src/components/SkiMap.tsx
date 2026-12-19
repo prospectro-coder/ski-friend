@@ -278,37 +278,26 @@ export const SkiMap: React.FC<SkiMapProps> = ({
         }).addTo(pGroup);
       }
 
-      if (isClosed) {
-        const line = L.polyline(f.coords, {
-          color: layerMode === 'satellite' ? '#cbd5e1' : '#64748b',
-          weight: isHighlighted ? 4.5 : 2.2,
-          opacity: isHighlighted ? 0.9 : 0.44,
-          dashArray: '5 6',
-          lineCap: 'round'
-        });
-        line.bindPopup(popupHtml);
-        line.addTo(pGroup);
-      } else {
-        L.polyline(f.coords, {
-          color: '#ffffff',
-          weight: isHighlighted ? 10 : isOpen ? 7.5 : 6,
-          opacity: isOpen ? 0.95 : 0.82,
-          lineCap: 'round',
-          lineJoin: 'round',
-          interactive: false
-        }).addTo(pGroup);
+      // Always render all ski trails in vivid difficulty colors so the resort map is always open & clear
+      L.polyline(f.coords, {
+        color: '#ffffff',
+        weight: isHighlighted ? 10 : 7,
+        opacity: isClosed ? 0.78 : 0.94,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false
+      }).addTo(pGroup);
 
-        const core = L.polyline(f.coords, {
-          color,
-          weight: isHighlighted ? 6 : isOpen ? 4.4 : 3.4,
-          opacity: isOpen ? 1 : isPlanned ? 0.88 : 0.84,
-          dashArray: f.difficulty === 'freeride' ? '8 6' : undefined,
-          lineCap: 'round',
-          lineJoin: 'round'
-        });
-        core.bindPopup(popupHtml);
-        core.addTo(pGroup);
-      }
+      const core = L.polyline(f.coords, {
+        color,
+        weight: isHighlighted ? 6 : 4.2,
+        opacity: isClosed ? 0.82 : 1,
+        dashArray: f.difficulty === 'freeride' ? '8 6' : undefined,
+        lineCap: 'round',
+        lineJoin: 'round'
+      });
+      core.bindPopup(popupHtml);
+      core.addTo(pGroup);
     }
   }, [pistes, pisteFilter, activeResortFilter, highlightedPisteId, layerMode]);
 

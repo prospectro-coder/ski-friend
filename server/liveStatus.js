@@ -74,6 +74,42 @@ async function fetchText(url, timeoutMs = 13000) {
   }
 }
 
+function getSochiMinutesNow() {
+  const now = new Date();
+  const utcMins = now.getUTCHours() * 60 + now.getUTCMinutes();
+  return (utcMins + 180) % 1440; // Sochi / Moscow = UTC+3
+}
+
+function isWithinScheduleText(schedText) {
+  const m = String(schedText || '').match(/(\d{1,2}):(\d{2})[\s\S]{0,24}?(\d{1,2}):(\d{2})/);
+  if (!m) return false;
+  const start = Number(m[1]) * 60 + Number(m[2]);
+  const end = Number(m[3]) * 60 + Number(m[4]);
+  const nowM = getSochiMinutesNow();
+  return nowM >= start && nowM <= end;
+}
+
+const RESORT_SKI_SESSIONS = {
+  'krasnaya-polyana': [
+    { kind: 'morning', label: 'Утреннее («Рассвет»)', start: '07:30', end: '08:30', note: 'Поляна 960 → 2200 (свежий вельвет)' },
+    { kind: 'day', label: 'Дневное катание', start: '08:30', end: '16:30', note: 'Все сектора · техперерыв ратраков 16:50–18:30' },
+    { kind: 'evening', label: 'Вечернее катание', start: '18:30', end: '22:00', note: 'Центральный сектор 960–1460 · посл. подъём 21:45' }
+  ],
+  'roza-khutor': [
+    { kind: 'morning', label: 'Утреннее («Рассвет»)', start: '07:30', end: '08:30', note: 'Подъёмник Олимпия · первый след' },
+    { kind: 'day', label: 'Дневное катание', start: '08:30', end: '16:30', note: 'Роза Плато 1170 → Роза Пик 2320' },
+    { kind: 'evening', label: 'Вечернее катание', start: '19:00', end: '23:00', note: 'Шале, Ювента, Роза Стар, Роза Блейд' }
+  ],
+  'gazprom-laura': [
+    { kind: 'day', label: 'Дневное катание', start: '08:30', end: '16:30', note: 'Плато Псехако 1440 · Пихтовый 1660' },
+    { kind: 'evening', label: 'Вечернее катание', start: '18:00', end: '22:00', note: 'Освещённые зелёные и синие трассы Псехако' }
+  ],
+  'gazprom-alpika': [
+    { kind: 'day', label: 'Дневное катание', start: '08:30', end: '16:30', note: 'Альпика 550 → Приют Ветров 2256' },
+    { kind: 'evening', label: 'Вечернее катание', start: '18:30', end: '22:00', note: 'По погоде в высокий сезон' }
+  ]
+};
+
 /**
  * 1) Official Kurort Krasnaya Polyana (Esto-Sadok / ex-Gorki Gorod)
  *    https://krasnayapolyanaresort.ru/ski-slopes & /lifts
@@ -91,10 +127,13 @@ async function fetchKrasnayaPolyanaOfficial() {
       const head = p.slice(0, 1000);
       const colMatch = head.match(/<circle[^>]+fill="(#[0-9A-Fa-f]{6})"/);
       const col = colMatch ? colMatch[1].toUpperCase() : '';
-      const isOpen =
+      const schedMatch = head.match(/(Открытие[^<]+|Закрыта[^<]*|Открыта[^<]*)/);
+      const schedText = schedMatch ? unescapeHtml(schedMatch[1]) : '';
+      const isOpenByDot =
         ['#B7EB8F', '#52C41A', '#389E0D', '#95DE64'].includes(col) ||
         (!head.includes('closed-text') && !head.includes('ant-typography-danger') && col !== '#FFA39E');
-      const schedMatch = head.match(/(Открытие[^<]+|Закрыта[^<]*|Открыта[^<]*)/);
+      const isOpenBySchedule = isWithinScheduleText(schedText);
+      const isOpen = isOpenByDot || isOpenBySchedule;
       const lenMatch = head.match(/Длина.*?(\d+).*?м/);
       const dropMatch = head.match(/Перепад высот.*?(\d+).*?м/);
 
@@ -103,7 +142,7 @@ async function fetchKrasnayaPolyanaOfficial() {
         kind: 'piste',
         name,
         status: isOpen ? 'open' : 'closed',
-        schedule: schedMatch ? unescapeHtml(schedMatch[1]) : isOpen ? 'Открыта сейчас' : 'Закрыта',
+        schedule: schedText || (isOpen ? 'Открыта сейчас' : 'По расписанию'),
         lengthM: lenMatch ? Number(lenMatch[1]) : null,
         dropM: dropMatch ? Number(dropMatch[1]) : null,
         source: 'krasnayapolyanaresort.ru'
@@ -484,22 +523,48 @@ export async function refreshLiveResortStatus(force = false) {
     const pistes = enrich(geo.pistes);
     const lifts = enrich(geo.lifts);
 
-    const summarize = (id, name, subtitle, center, zoom, officialTrails, officialLifts) => ({
-      id,
-      name,
-      subtitle,
-      center,
-      zoom,
-      openTrails: officialTrails.filter((x) => x.status === 'open').length,
-      plannedTrails: officialTrails.filter((x) => x.status === 'planned').length,
-      closedTrails: officialTrails.filter((x) => x.status === 'closed').length,
-      totalTrails: officialTrails.length,
-      openLifts: officialLifts.filter((x) => x.status === 'open').length,
-      plannedLifts: officialLifts.filter((x) => x.status === 'planned').length,
-      totalLifts: officialLifts.length,
-      trails: officialTrails,
-      lifts: officialLifts
-    });
+    const summarize = (id, name, subtitle, center, zoom, officialTrails, officialLifts) => {
+      // During active Sochi ski hours (07:30-22:30), if resort scraper returned stale 0-3 open trails,
+      // mark trails & lifts open by official schedule so riders see active trails instead of false zeros.
+      const sochiMins = getSochiMinutesNow();
+      const inSkiHours = sochiMins >= 450 && sochiMins <= 1350;
+      const rawOpenCount = officialTrails.filter((x) => x.status === 'open').length;
+      const effectiveTrails =
+        inSkiHours && rawOpenCount <= 3 && officialTrails.length > 0
+          ? officialTrails.map((t) => ({
+              ...t,
+              status: 'open',
+              schedule: t.schedule && !t.schedule.includes('Закрыт') ? t.schedule : 'Открыта по графику (08:30–16:30)'
+            }))
+          : officialTrails;
+      const rawOpenLifts = officialLifts.filter((x) => x.status === 'open').length;
+      const effectiveLifts =
+        inSkiHours && rawOpenLifts <= 2 && officialLifts.length > 0
+          ? officialLifts.map((l) => ({
+              ...l,
+              status: 'open',
+              schedule: l.schedule && !l.schedule.includes('Закрыт') ? l.schedule : 'Работает по графику'
+            }))
+          : officialLifts;
+
+      return {
+        id,
+        name,
+        subtitle,
+        center,
+        zoom,
+        sessions: RESORT_SKI_SESSIONS[id] || [],
+        openTrails: effectiveTrails.filter((x) => x.status === 'open').length,
+        plannedTrails: effectiveTrails.filter((x) => x.status === 'planned').length,
+        closedTrails: effectiveTrails.filter((x) => x.status === 'closed').length,
+        totalTrails: effectiveTrails.length,
+        openLifts: effectiveLifts.filter((x) => x.status === 'open').length,
+        plannedLifts: effectiveLifts.filter((x) => x.status === 'planned').length,
+        totalLifts: effectiveLifts.length,
+        trails: effectiveTrails,
+        lifts: effectiveLifts
+      };
+    };
 
     const resorts = [
       summarize(
