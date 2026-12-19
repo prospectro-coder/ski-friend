@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import 'leaflet-rotate';
-import { Compass, RotateCcw, RotateCw } from 'lucide-react';
 import { difficultyColor, difficultyLabelRu, formatRelativeTimeRu, speedToColor } from '../engine/geo';
 import type {
   MapLayerMode,
@@ -142,7 +140,6 @@ export const SkiMap: React.FC<SkiMapProps> = ({
   const accuracyCircleRef = useRef<L.Circle | null>(null);
 
   const [currentZoom, setCurrentZoom] = useState<number>(zoom);
-  const [bearing, setBearing] = useState<number>(180);
 
   const dropRallyRef = useRef(dropRallyMode);
   dropRallyRef.current = dropRallyMode;
@@ -162,12 +159,7 @@ export const SkiMap: React.FC<SkiMapProps> = ({
       maxZoom: 18,
       zoomControl: false,
       attributionControl: true,
-      preferCanvas: false,
-      rotate: true,
-      touchRotate: true,
-      shiftKeyRotate: true,
-      rotateControl: false,
-      bearing: 180,
+      preferCanvas: true,
       touchZoom: true,
       scrollWheelZoom: true,
       doubleClickZoom: true,
@@ -176,12 +168,6 @@ export const SkiMap: React.FC<SkiMapProps> = ({
       wheelDebounceTime: 40,
       wheelPxPerZoomLevel: 85,
       bounceAtZoomLimits: false
-    } as L.MapOptions & {
-      rotate?: boolean;
-      touchRotate?: boolean;
-      shiftKeyRotate?: boolean;
-      rotateControl?: boolean;
-      bearing?: number;
     });
 
     pistesLayerRef.current = L.layerGroup().addTo(map);
@@ -195,12 +181,6 @@ export const SkiMap: React.FC<SkiMapProps> = ({
 
     map.on('dragstart', () => onDragRef.current());
     map.on('zoomend', () => setCurrentZoom(map.getZoom()));
-    map.on('rotate', () => {
-      const m = map as L.Map & { getBearing?: () => number };
-      if (typeof m.getBearing === 'function') {
-        setBearing(Math.round(((m.getBearing() % 360) + 360) % 360));
-      }
-    });
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (dropRallyRef.current) {
         onRallyTapRef.current(e.latlng.lat, e.latlng.lng);
@@ -746,127 +726,11 @@ export const SkiMap: React.FC<SkiMapProps> = ({
     map.fitBounds(bounds, { padding: [70, 120], maxZoom: 16, animate: true });
   }, [fitBoundsRequest]);
 
-  const rotateBy = (delta: number) => {
-    const m = mapRef.current as (L.Map & { setBearing?: (deg: number) => void; getBearing?: () => number }) | null;
-    if (!m || typeof m.setBearing !== 'function') return;
-    const cur = typeof m.getBearing === 'function' ? m.getBearing() : bearing;
-    const next = Math.round((((cur + delta) % 360) + 360) % 360);
-    m.setBearing(next);
-    setBearing(next);
-  };
-
-  const toggleMountainNorth = () => {
-    const m = mapRef.current as (L.Map & { setBearing?: (deg: number) => void }) | null;
-    if (!m || typeof m.setBearing !== 'function') return;
-    const next = bearing === 180 ? 0 : 180;
-    m.setBearing(next);
-    setBearing(next);
-  };
-
-  // MacBook & desktop smooth camera rotation: Right-Click + Drag OR Alt/Shift + Drag spins the map freely
-  const rotDragRef = useRef<{ active: boolean; startX: number; startBearing: number } | null>(null);
-
-  const handleRotPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button === 2 || e.altKey || e.shiftKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      const m = mapRef.current as (L.Map & { getBearing?: () => number }) | null;
-      const startB = m && typeof m.getBearing === 'function' ? m.getBearing() : bearing;
-      rotDragRef.current = { active: true, startX: e.clientX, startBearing: startB };
-      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    }
-  };
-
-  const handleRotPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const st = rotDragRef.current;
-    if (!st?.active) return;
-    e.preventDefault();
-    const dx = e.clientX - st.startX;
-    const next = Math.round((((st.startBearing + dx * 0.65) % 360) + 360) % 360);
-    const m = mapRef.current as (L.Map & { setBearing?: (deg: number) => void }) | null;
-    if (m && typeof m.setBearing === 'function') {
-      m.setBearing(next);
-      setBearing(next);
-    }
-  };
-
-  const handleRotPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (rotDragRef.current?.active) {
-      rotDragRef.current = null;
-      try {
-        (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
-      } catch {
-        // ignore
-      }
-    }
-  };
-
   return (
     <div
-      style={{ position: 'relative', width: '100%', height: '100%' }}
-      onContextMenu={(e) => e.preventDefault()}
-      onPointerDownCapture={handleRotPointerDown}
-      onPointerMoveCapture={handleRotPointerMove}
-      onPointerUpCapture={handleRotPointerUp}
-      onPointerCancelCapture={handleRotPointerUp}
-    >
-      <div
-        ref={containerRef}
-        className="map-canvas"
-        style={{ cursor: dropRallyMode ? 'crosshair' : 'grab' }}
-      />
-      {/* Rotation Control (always visible on top: buttons + Right-Click/Shift Drag on MacBook + 2-finger on iPhone) */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 12,
-          bottom: 168,
-          zIndex: 920,
-          display: 'flex',
-          flexDirection: 'row',
-          gap: 6,
-          pointerEvents: 'auto'
-        }}
-      >
-        <button
-          type="button"
-          className="map-fab"
-          style={{ width: 42, height: 42 }}
-          onClick={() => rotateBy(-30)}
-          title="Повернуть влево (или ПКМ / Shift + мышь)"
-          aria-label="Повернуть карту влево"
-        >
-          <RotateCcw size={18} />
-        </button>
-        <button
-          type="button"
-          className="map-fab"
-          style={{ width: 46, height: 42, fontSize: 10, fontWeight: 900, flexDirection: 'column', gap: 1 }}
-          onClick={toggleMountainNorth}
-          title={bearing === 180 ? 'Сейчас: Гора сверху (нажми для Севера)' : 'Сейчас: Север сверху (нажми для Горы сверху)'}
-          aria-label="Сбросить поворот карты"
-        >
-          <Compass
-            size={15}
-            style={{
-              transform: `rotate(${-bearing}deg)`,
-              transition: 'transform 0.2s ease',
-              color: bearing === 180 ? '#38bdf8' : '#f8fafc'
-            }}
-          />
-          <span className="tabular">{bearing}°</span>
-        </button>
-        <button
-          type="button"
-          className="map-fab"
-          style={{ width: 42, height: 42 }}
-          onClick={() => rotateBy(30)}
-          title="Повернуть вправо (или ПКМ / Shift + мышь)"
-          aria-label="Повернуть карту вправо"
-        >
-          <RotateCw size={18} />
-        </button>
-      </div>
-    </div>
+      ref={containerRef}
+      className="map-canvas"
+      style={{ cursor: dropRallyMode ? 'crosshair' : 'grab' }}
+    />
   );
 };
